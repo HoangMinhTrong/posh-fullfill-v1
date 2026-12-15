@@ -1,3 +1,4 @@
+import { checkRetry, mergeMessage, mergeRequests, mergeWrittenBundles, orderFormula } from './sheetBundles'
 // Đăng nhập Google (Google Identity Services) → upload label lên Drive, ghi dòng vào Sheet.
 import type { Row, Settings } from './types'
 import { sheetBlocks, localISO } from './rows'
@@ -138,7 +139,7 @@ export async function writeRows(s: Settings, startRow: number, rows: Row[], merg
     const b = sheetBlocks(r, s)
     data.push({ range: `${tab(s)}!B${n}:G${n}`, values: [b.BG] })
     // ID Order: ghi lại đúng công thức của sheet (phòng khi công thức ở dòng này bị mất)
-    data.push({ range: `${tab(s)}!H${n}`, values: [[`=F${n}&"_"&SUBSTITUTE(G${n};"_";"")&"_"&TEXT(C${n};"DDMMYY")`]] })
+    data.push({ range: `${tab(s)}!H${n}`, values: [[orderFormula(n)]] })
     data.push({ range: `${tab(s)}!I${n}:K${n}`, values: [b.IK] })
     if (b.L) data.push({ range: `${tab(s)}!L${n}`, values: [[b.L]] })
     data.push({ range: `${tab(s)}!N${n}:AB${n}`, values: [b.NZ] })
@@ -149,34 +150,38 @@ export async function writeRows(s: Settings, startRow: number, rows: Row[], merg
     body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data }),
   })
   // Gộp ô bundle là bước phụ: giá trị đã ghi xong rồi, lỗi ở đây không được làm hỏng cả lần ghi
-  if (!merges.length) return ''
+  const failures = new Map<number, string>()
+  if (!merges.length) return failures
   try {
-    await mergeBundles(s, startRow, merges)
-    return ''
+    const id = await sheetTabId(s)
+    return await mergeWrittenBundles(rows, startRow, merges, (first, count) => mergeBundle(s, id, first, count))
   } catch (e) {
-    return (e as Error).message
+    for (const m of merges) failures.set(startRow + m.start, mergeMessage(e))
   }
+  return failures
 }
 
-const MERGE_COLS = [6, 7, 10, 11, 16, 27] // G ID Cus., H ID Order, K Earning, L Cost, Q Label, AB Tracking (0 = cột A)
-
-async function mergeBundles(s: Settings, startRow: number, merges: { start: number; n: number }[]) {
+async function sheetTabId(s: Settings): Promise<number> {
   const meta = await api(`https://sheets.googleapis.com/v4/spreadsheets/${s.sheetId}?fields=sheets.properties(sheetId,title)`)
   // So tên tab theo dạng chuẩn hoá: "Trọng" gõ trên Mac có thể là ọ dựng sẵn hoặc o + dấu rời (NFC/NFD), thêm khoảng trắng thừa
   const norm = (t: string) => String(t || '').normalize('NFC').trim().toLowerCase()
   const sh = (meta.sheets || []).find((x: any) => norm(x.properties.title) === norm(s.tabName))
   if (!sh) throw new Error(`Không thấy tab "${s.tabName}" để gộp ô bundle`)
-  const requests: unknown[] = []
-  for (const m of merges) {
-    const r0 = startRow - 1 + m.start // chỉ số dòng tính từ 0
-    // bỏ gộp cũ trong khối này trước (ô gộp sẵn chồng lên → Google từ chối mergeCells)
-    requests.push({ unmergeCells: { range: { sheetId: sh.properties.sheetId, startRowIndex: r0, endRowIndex: r0 + m.n, startColumnIndex: 1, endColumnIndex: 28 } } })
-    for (const c of MERGE_COLS) {
-      const range = { sheetId: sh.properties.sheetId, startRowIndex: r0, endRowIndex: r0 + m.n, startColumnIndex: c, endColumnIndex: c + 1 }
-      requests.push({ mergeCells: { range, mergeType: 'MERGE_ALL' } })
-      requests.push({ repeatCell: { range, cell: { userEnteredFormat: { verticalAlignment: 'MIDDLE' } }, fields: 'userEnteredFormat.verticalAlignment' } })
-    }
-  }
+  return sh.properties.sheetId
+}
+
+export async function retryBundle(s: Settings, group: Row[]) {
+  const first = group[0].sheetRow
+  if (!first) throw new Error('Không có số dòng trên Sheet.')
+  const id = await sheetTabId(s)
+  const range = enc(tab(s) + '!G' + first + ':AB' + (first + group.length - 1))
+  const res = await api(`https://sheets.googleapis.com/v4/spreadsheets/${s.sheetId}/values/${range}?valueRenderOption=FORMULA`)
+  checkRetry(group, res.values ?? [])
+  await mergeBundle(s, id, first, group.length)
+}
+
+async function mergeBundle(s: Settings, id: number, first: number, count: number) {
+  const requests = mergeRequests(id, first, count)
   await api(`https://sheets.googleapis.com/v4/spreadsheets/${s.sheetId}:batchUpdate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

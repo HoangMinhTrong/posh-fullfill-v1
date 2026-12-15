@@ -383,3 +383,55 @@ test('gộp ô bundle: chỉ gộp thuộc tính áo trùng nhau khi đã ghi, g
   assert.equal(R.mergeBundleCell([done[0], rows[1]], 'earning'), false)
   assert.equal(R.mergeBundleCell([rows[0]], 'earning'), false)
 })
+
+test('Sheet: chỉ gộp sáu cột bundle, không tháo gộp cột khác', async () => {
+  const { mergeRequests, mergeMessage } = await import('../app/src/sheetBundles.ts')
+  const requests = mergeRequests(15, 1790, 2)
+  const ranges = requests.filter(x => x.mergeCells).map(x => x.mergeCells.range)
+  assert.deepEqual(ranges.map(x => x.startColumnIndex), [6, 7, 10, 11, 16, 27])
+  assert.ok(ranges.every(x => x.sheetId === 15 && x.startRowIndex === 1789 && x.endRowIndex === 1791))
+  assert.ok(!requests.some(x => x.unmergeCells))
+  assert.match(mergeMessage(new Error('Cannot merge vertically in a sorted filter view')), /Gộp lại/)
+})
+
+test('Sheet: thử lại kiểm tra từng dòng và không xoá tiền, công thức hay label khác', async () => {
+  const { checkRetry, orderFormula } = await import('../app/src/sheetBundles.ts')
+  const group = R.expandOrder(BUNDLE).map((o, i) => ({
+    ...R.buildRow(o, {}, S), done: true, sheetRow: 1790 + i, labelLink: 'pdf', tracking: '000123',
+  }))
+  const values = group.map(r => {
+    const cells = Array(22).fill('')
+    cells[0] = r.buyer
+    cells[1] = orderFormula(r.sheetRow)
+    cells[4] = r.earning
+    cells[10] = r.labelLink
+    cells[21] = r.tracking
+    return cells
+  })
+  assert.doesNotThrow(() => checkRetry(group, values))
+  for (const col of [0, 1, 4, 5, 10, 21]) {
+    const changed = structuredClone(values)
+    changed[1][col] = col === 5 ? 0 : 'other'
+    assert.throws(() => checkRetry(group, changed))
+  }
+  assert.throws(() => checkRetry(group, []))
+  assert.throws(() => checkRetry(group.slice().reverse(), values))
+})
+
+test('Sheet: filter chặn bundle đầu, bundle sau vẫn gộp, label khác nhau giữ nguyên', async () => {
+  const { mergeWrittenBundles } = await import('../app/src/sheetBundles.ts')
+  const row = { tracking: '000123', labelLink: 'pdf' }
+  const calls = []
+  const failures = await mergeWrittenBundles(
+    [row, row, row, row, row, { ...row, labelLink: 'other' }], 1790,
+    [0, 2, 4].map(start => ({ start, n: 2 })),
+    async first => {
+      calls.push(first)
+      if (first === 1790) throw new Error('sorted filter view')
+    },
+  )
+  assert.deepEqual(calls, [1790, 1792])
+  assert.match(failures.get(1790), /Gộp lại/)
+  assert.match(failures.get(1794), /không khớp/)
+  assert.equal(failures.size, 2)
+})

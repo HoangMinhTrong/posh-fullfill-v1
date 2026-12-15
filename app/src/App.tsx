@@ -1,3 +1,4 @@
+import { mergeMessage } from './sheetBundles'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CatalogEntry, LabelResult, PoshOrder, Row, Settings } from './types'
 import { catalogKey, loadCatalog, loadSettings, saveCatalogEntry, deleteCatalogEntry, saveSettings, storageLabel, DEFAULT_SETTINGS, loadColors, saveColors, resetColors, readFlashPod } from './storage'
@@ -12,7 +13,7 @@ import { NameModal, Steps, Stat, GoogleIcon } from './FulfillUI'
 import { filesFromDrop, download, labelName } from './files'
 import { useOrderDetection } from './useOrderDetection'
 import { loadRows, saveRows } from './persist'
-import { googleConfigured, preloadGoogle, signIn, isSignedIn, ensureDayFolder, uploadPdf, readSheetState, isDuplicate, writeRows } from './google'
+import { googleConfigured, preloadGoogle, signIn, isSignedIn, ensureDayFolder, uploadPdf, readSheetState, isDuplicate, writeRows, retryBundle } from './google'
 import { readDesignHistory, listingIdOf, type DesignPair } from './designs'
 import DesignPicker from './DesignPicker'
 import DesignCheck from './DesignCheck'
@@ -280,18 +281,32 @@ export default function App() {
         update(r.key, { labelLink: link })
       }
       setBusy('Đang ghi sheet…')
-      const mergeErr = await writeRows(out, state.nextRow, withLinks, merges)
-      withLinks.forEach((r, i) => update(r.key, { done: true, skipped: undefined, sheetRow: state.nextRow + i, labelLink: r.labelLink }))
-      addLog(`✅ Đã ghi ${withLinks.length} đơn vào "${settings.tabName}" từ dòng ${state.nextRow}`)
-      if (mergeErr) {
-        const where = merges.map((m) => `${state.nextRow + m.start}–${state.nextRow + m.start + m.n - 1}`).join(', ')
-        addLog(`⚠ Đã ghi đủ dữ liệu nhưng chưa gộp ô bundle (dòng ${where}) — gộp tay các cột G, H, K, L, Q, AB. Lỗi: ${mergeErr}`)
-        toast('Đã ghi sheet, nhưng chưa gộp được ô bundle — xem nhật ký', 'info')
+      const failures = await writeRows(out, state.nextRow, withLinks, merges)
+      withLinks.forEach((r, i) => update(r.key, {
+        done: true, skipped: undefined, sheetRow: state.nextRow + i, labelLink: r.labelLink,
+        bundleMerged: r.order.part?.i === 1 ? !failures.has(state.nextRow + i) : undefined,
+      }))
+      addLog(`✅ Đã ghi ${withLinks.length} dòng vào "${settings.tabName}" từ dòng ${state.nextRow}`)
+      for (const [first, reason] of failures) {
+        addLog(`⚠ Bundle dòng ${first} đã ghi, chưa gộp ô. ${reason}`)
       }
     } catch (e) {
       addLog('⚠ ' + (e as Error).message)
     }
     setBusy('')
+  }
+
+  async function retryMerge(group: Row[]) {
+    setBusy('Đang kiểm tra bundle trên Sheet…')
+    try {
+      await retryBundle(settings, group)
+      update(group[0].key, { bundleMerged: true })
+      addLog(`✅ Đã gộp bundle từ dòng ${group[0].sheetRow} trên Sheet`)
+    } catch (error) {
+      addLog('⚠ ' + mergeMessage(error))
+    } finally {
+      setBusy('')
+    }
   }
 
   async function removeRow(r: Row) {
@@ -455,6 +470,14 @@ export default function App() {
                                 <span className="badge warn" title={'Thiếu: ' + miss.join(', ')}>Thiếu {miss.join(', ')}</span>
                               ) : (
                                 <span className="badge ok">Sẵn sàng</span>
+                              )}
+                              {bundle && index === 0 && r.done && !r.bundleMerged && group.length === r.order.part?.n && (
+                                <div>
+                                  {r.bundleMerged === false && <div className="sub-warn">Đã ghi, chưa gộp ô trên Sheet</div>}
+                                  <button className="btn ghost small-btn" disabled={!!busy}
+                                    title="Đóng chế độ xem bộ lọc đã sắp xếp trước khi thử lại. Không ghi thêm dòng."
+                                    onClick={() => retryMerge(group)}>Gộp lại trên Sheet</button>
+                                </div>
                               )}
                               {r.label?.review && !r.done && <div className="sub-warn" title={r.label.review}>⚠ Xem lại label</div>}
                               {!r.done && r.order.image && (
