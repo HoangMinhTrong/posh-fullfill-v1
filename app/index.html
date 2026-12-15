@@ -1,6 +1,11 @@
 <!doctype html>
 <html lang="vi">
   <head>
+    <script>
+      try {
+        if (localStorage.getItem('pf:theme') === 'dark') document.documentElement.dataset.theme = 'dark'
+      } catch {}
+    </script>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/logo.svg?v=2" />
     <link rel="icon" sizes="32x32" href="/favicon.ico?v=2" />

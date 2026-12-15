@@ -435,3 +435,29 @@ test('Sheet: filter chặn bundle đầu, bundle sau vẫn gộp, label khác nh
   assert.match(failures.get(1794), /không khớp/)
   assert.equal(failures.size, 2)
 })
+
+test('giao diện mặc định sáng, đăng nhập và app chỉ dùng tối khi đã chọn', () => {
+  const vm = require('node:vm')
+  const scripts = file => [...fs.readFileSync(path.join(__dirname, '../app', file), 'utf8')
+    .matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1])
+  const login = scripts('middleware.ts')
+  const [app] = scripts('index.html')
+  const store = new Map()
+  function open(code) {
+    const button = { setAttribute() {} }
+    const documentElement = { dataset: {} }
+    vm.runInNewContext(code, {
+      document: { documentElement, getElementById: () => button },
+      localStorage: { getItem: key => store.get(key), setItem: (key, value) => store.set(key, value) },
+    })
+    return { button, dark: documentElement.dataset.theme === 'dark' }
+  }
+  const page = open(login.join('\n'))
+  assert.equal(page.dark, false)
+  assert.equal(open(app).dark, false)
+  page.button.onclick()
+  assert.equal(open(app).dark, true)
+  assert.equal(open(login.join('\n')).dark, true)
+  page.button.onclick()
+  assert.equal(open(app).dark, false)
+})

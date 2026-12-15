@@ -355,11 +355,9 @@ tr.is-done .order { opacity: .6; }
 .xuong.x-mk { background: #1f3a2c; color: #5fd38d; border-color: #2f6b49; }
 .xuong.x-op { background: #3d2a14; color: #f5a54a; border-color: #7a5326; }
 .xuong.x-dtg { background: #14304a; color: #5cb2ff; border-color: #245a87; }
-@media (prefers-color-scheme: light) {
-  .xuong.x-mk { background: #e3f6eb; color: #1c7a45; border-color: #a9dfc0; }
-  .xuong.x-op { background: #fdf0e0; color: #a85a0c; border-color: #f2c999; }
-  .xuong.x-dtg { background: #e3f0fd; color: #1c5f9e; border-color: #a7cdf2; }
-}
+:root:not([data-theme="dark"]) .xuong.x-mk { background: #e3f6eb; color: #1c7a45; border-color: #a9dfc0; }
+:root:not([data-theme="dark"]) .xuong.x-op { background: #fdf0e0; color: #a85a0c; border-color: #f2c999; }
+:root:not([data-theme="dark"]) .xuong.x-dtg { background: #e3f0fd; color: #1c5f9e; border-color: #a7cdf2; }
 
 /* áo 1 mặt / 2 mặt + hoodie zip */
 .sides-row { display: flex; gap: 6px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
@@ -372,3 +370,8 @@ td.bundle-cell { background: color-mix(in srgb, var(--brand-soft) 32%, var(--car
 .bundle-cell .cell { font-weight: 600; }
 .bundle-tag { display: inline-block; margin-right: 8px; white-space: nowrap; }
 .bundle-tag + .buyer { width: 128px; }
+
+.theme-toggle { cursor: pointer; background: var(--card); color: var(--text); border: 1px solid var(--line-strong); white-space: nowrap; }
+.theme-toggle:hover { color: var(--brand); border-color: var(--brand); }
+.top-right { flex-wrap: wrap; }
+@media (max-width: 1200px) { .topbar { flex-wrap: wrap; } }

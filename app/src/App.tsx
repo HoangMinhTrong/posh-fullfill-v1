@@ -340,6 +340,7 @@ export default function App() {
           ))}
         </nav>
         <div className="top-right">
+          <ThemeToggle />
           <button className="chip me" onClick={() => setAskName(true)} title="Bấm để đổi tên">👤 {me || 'Chưa đặt tên'}</button>
           {signedIn ? (
             <span className="chip ok" title={storageLabel()}><span className="dot" />Đã kết nối Google</span>
@@ -590,5 +591,22 @@ export default function App() {
         {toasts.map((t) => <div key={t.id} className={'toast ' + t.kind}><span className="t-ico">{t.kind === 'ok' ? '✓' : t.kind === 'bad' ? '!' : 'i'}</span><span>{t.text}</span></div>)}
       </div>
     </div>
+  )
+}
+
+
+function ThemeToggle() {
+  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === 'dark')
+  function toggle() {
+    const theme = dark ? 'light' : 'dark'
+    document.documentElement.dataset.theme = theme
+    try { localStorage.setItem('pf:theme', theme) } catch { /* Vẫn đổi được màu trong phiên này. */ }
+    setDark(!dark)
+  }
+  return (
+    <button className="chip theme-toggle" type="button" onClick={toggle}
+      aria-label="Chế độ tối" aria-pressed={dark} title={dark ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'}>
+      {dark ? '☀ Sáng' : '☾ Tối'}
+    </button>
   )
 }

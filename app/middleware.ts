@@ -35,12 +35,17 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 function loginPage(error = '', user = '') {
   return new Response(
     `<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="${LOGO}">
+<script>
+      try {
+        if (localStorage.getItem('pf:theme') === 'dark') document.documentElement.dataset.theme = 'dark'
+      } catch {}
+    </script>
 <title>Đăng nhập · Posh Fulfill</title><meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#f4f5fb;--card:#fff;--text:#161827;--muted:#6b6f85;--line:#e4e6f0;--brand:#5b4cf0;--brand2:#8b5cf6;--bad:#e5484d}
-@media (prefers-color-scheme:dark){:root{--bg:#0e0f16;--card:#171926;--text:#eceef6;--muted:#9a9eb5;--line:#272a3b}}
+:root{color-scheme:light;--bg:#f4f5fb;--card:#fff;--text:#161827;--muted:#6b6f85;--line:#e4e6f0;--brand:#5b4cf0;--brand2:#8b5cf6;--bad:#e5484d}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0e0f16;--card:#171926;--text:#eceef6;--muted:#9a9eb5;--line:#272a3b}
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;background:var(--bg);
 background-image:radial-gradient(900px 500px at 10% -10%,rgba(91,76,240,.18),transparent 60%),radial-gradient(700px 400px at 110% 110%,rgba(139,92,246,.16),transparent 60%);
 font-family:'Be Vietnam Pro',system-ui,sans-serif;color:var(--text)}
@@ -53,8 +58,25 @@ input:focus{border-color:var(--brand);box-shadow:0 0 0 4px rgba(91,76,240,.15)}
 button{width:100%;font:inherit;font-weight:600;font-size:15px;padding:12px;border:0;border-radius:12px;color:#fff;cursor:pointer;background:linear-gradient(135deg,var(--brand),var(--brand2));box-shadow:0 8px 20px rgba(91,76,240,.3)}
 button:hover{filter:brightness(1.05)}
 .err{background:rgba(229,72,77,.1);color:var(--bad);border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:16px}
+#theme{float:right;width:auto;padding:7px 12px;background:var(--card);color:var(--text);border:1px solid var(--line);box-shadow:none;font-size:13px}
 </style></head><body>
 <form class="card" method="post" action="/__login">
+<button type="button" id="theme" aria-label="Chế độ tối">☾ Tối</button>
+<script>
+  const toggle = document.getElementById('theme')
+  const root = document.documentElement
+  function refreshTheme() {
+    const dark = root.dataset.theme === 'dark'
+    toggle.textContent = dark ? '☀ Sáng' : '☾ Tối'
+    toggle.setAttribute('aria-pressed', String(dark))
+  }
+  toggle.onclick = () => {
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark'
+    try { localStorage.setItem('pf:theme', root.dataset.theme) } catch {}
+    refreshTheme()
+  }
+  refreshTheme()
+</script>
 <img class="logo" src="${LOGO}" alt=""><h1>Posh Fulfill</h1><p>Đăng nhập để tiếp tục</p>
 ${error ? `<div class="err">${esc(error)}</div>` : ''}
 <label for="u">Tài khoản</label><input id="u" name="user" autocomplete="username" required value="${esc(user)}" autofocus>
