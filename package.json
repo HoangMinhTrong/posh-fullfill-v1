@@ -1,0 +1,11 @@
+{
+  "name": "posh-fullfill-v1",
+  "private": true,
+  "scripts": {
+    "dev": "npm --prefix app run dev",
+    "test": "node --test --test-force-exit tests/app-rows.test.js tests/auto.test.js tests/extension.test.js tests/follow.test.js tests/lister.test.js",
+    "test:integration": "node --test tests/pod-data.test.js tests/posh-auto.test.js && python3 -m unittest discover -s tests",
+    "check": "npm test && npm --prefix app run lint && npm --prefix app run build",
+    "check:all": "npm run check && npm run test:integration"
+  }
+}

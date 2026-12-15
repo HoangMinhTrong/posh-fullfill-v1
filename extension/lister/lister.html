@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Posh NFG</title>
+<style>
+  :root {
+    --bg:#f4f1ee; --card:#fff; --ink:#1f1b1a; --mut:#7a726e; --line:#ebe6e2; --soft:#faf8f6;
+    --acc:#8b1e3f; --acc-soft:#f7e8ed; --ok:#1a7f37; --ok-soft:#e8f5ec; --red:#c4161c; --red-soft:#fdecec;
+    --amber:#b25e00; --amber-soft:#fdf2e3; --blue:#2b59c3; --blue-soft:#eaf0fc; --r:14px;
+  }
+  * { box-sizing:border-box }
+  html, body { margin:0; background:var(--bg); color:var(--ink); font:13.5px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif }
+  button { font:inherit; cursor:pointer }
+
+  /* đầu trang */
+  header { position:sticky; top:0; z-index:5; background:var(--bg); padding:14px 18px 0 }
+  .brand { display:flex; align-items:center; gap:10px }
+  .logo { width:34px; height:34px; border-radius:10px; background:linear-gradient(135deg,#8b1e3f,#d0587e); color:#fff; display:grid; place-items:center; font-weight:800; font-size:11px; letter-spacing:-.02em; box-shadow:0 2px 8px rgba(139,30,63,.25) }
+  .brand h1 { font-size:16px; margin:0; line-height:1.2 }
+  .brand small { color:var(--mut); font-size:12px }
+  .chip { margin-left:auto; display:flex; align-items:center; gap:6px; background:var(--card); border:1px solid var(--line); border-radius:999px; padding:4px 10px 4px 8px; font-size:12.5px; font-weight:600 }
+  .chip i { width:8px; height:8px; border-radius:50%; background:var(--ok); display:inline-block }
+  nav { display:flex; gap:4px; margin-top:14px; border-bottom:1px solid var(--line) }
+  nav button { border:0; background:none; padding:9px 12px 10px; color:var(--mut); font-weight:600; border-bottom:2px solid transparent; margin-bottom:-1px; display:flex; gap:6px; align-items:center }
+  nav button.on { color:var(--acc); border-color:var(--acc) }
+  nav .badge { background:var(--red); color:#fff; border-radius:999px; font-size:11px; padding:0 6px; line-height:17px }
+  nav .badge:empty { display:none }
+
+  main { padding:14px 18px 28px }
+  .tab { display:none; gap:12px }
+  .tab.on { display:grid }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:var(--r); padding:14px }
+  .card > h2 { margin:0 0 10px; font-size:14px; display:flex; align-items:center; gap:8px }
+  .card > h2 small { color:var(--mut); font-weight:400; font-size:12px }
+  .mut { color:var(--mut); font-size:12.5px }
+  .ok { color:var(--ok) } .err { color:var(--red) }
+
+  /* ô số */
+  .tiles { display:grid; grid-template-columns:repeat(4,1fr); gap:8px }
+  .tile { border-radius:12px; padding:10px 12px; background:var(--soft); border:1px solid var(--line); cursor:pointer; text-align:left; color:inherit }
+  .tile b { display:block; font-size:22px; line-height:1.1 }
+  .tile span { font-size:12px; color:var(--mut) }
+  .tile.red b { color:var(--red) } .tile.amber b { color:var(--amber) } .tile.blue b { color:var(--blue) }
+  .tile.zero b { color:#b9b1ac }
+  .allok { display:flex; gap:10px; align-items:center; background:var(--ok-soft); color:var(--ok); border-radius:12px; padding:10px 12px; font-weight:600 }
+
+  /* nhóm việc */
+  .grp { border:1px solid var(--line); border-radius:12px; overflow:hidden; margin-top:10px }
+  .grp > summary { list-style:none; cursor:pointer; padding:9px 12px; display:flex; gap:8px; align-items:center; font-weight:600; background:var(--soft) }
+  .grp > summary::-webkit-details-marker { display:none }
+  .grp > summary .n { margin-left:auto; border-radius:999px; padding:0 8px; font-size:12px; line-height:20px }
+  .grp.red > summary { border-left:4px solid var(--red) } .grp.red .n { background:var(--red-soft); color:var(--red) }
+  .grp.amber > summary { border-left:4px solid var(--amber) } .grp.amber .n { background:var(--amber-soft); color:var(--amber) }
+  .grp.blue > summary { border-left:4px solid var(--blue) } .grp.blue .n { background:var(--blue-soft); color:var(--blue) }
+  .it { padding:9px 12px; border-top:1px solid var(--line); display:flex; gap:10px; align-items:flex-start }
+  .it .tx { flex:1; min-width:0; overflow-wrap:anywhere }
+  .it .s { color:var(--mut); font-size:12px }
+  .it a, .it button.lnk { color:var(--acc); font-weight:600; font-size:12.5px; text-decoration:none; background:none; border:0; padding:0; white-space:nowrap }
+  .empty { padding:9px 12px; border-top:1px solid var(--line); color:var(--mut); font-size:12.5px }
+
+  /* nút việc nhanh */
+  .acts { display:grid; grid-template-columns:1fr 1fr; gap:8px }
+  .act { text-align:left; border:1px solid var(--line); background:var(--card); border-radius:12px; padding:11px 12px; display:grid; grid-template-columns:30px 1fr; gap:2px 10px; align-items:start; transition:border-color .12s, box-shadow .12s }
+  .act:hover { border-color:#d9b7c2; box-shadow:0 2px 10px rgba(139,30,63,.08) }
+  .act .ic { grid-row:span 2; width:30px; height:30px; border-radius:9px; background:var(--acc-soft); display:grid; place-items:center; font-size:15px }
+  .act b { font-size:13.5px }
+  .act span { color:var(--mut); font-size:12px; line-height:1.35 }
+  .act.main { grid-column:1 / -1; background:linear-gradient(135deg,#8b1e3f,#b23a60); color:#fff; border:0 }
+  .act.main.half { grid-column:auto }
+  .act.main .ic { background:rgba(255,255,255,.18) }
+  .act.main span { color:rgba(255,255,255,.85) }
+
+  .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:8px }
+  .stat { background:var(--soft); border:1px solid var(--line); border-radius:12px; padding:10px 12px }
+  .stat b { display:block; font-size:20px; line-height:1.15 }
+  .stat span { font-size:12px; color:var(--mut) }
+  .runs { display:grid; gap:0 }
+  .run { display:flex; gap:10px; padding:7px 0; border-top:1px solid var(--line); font-size:12.5px }
+  .run:first-child { border-top:0 }
+  .run b { width:150px; flex:none }
+  .run span { color:var(--mut); overflow-wrap:anywhere }
+
+  .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap }
+  .btn { padding:7px 13px; border-radius:9px; border:1px solid var(--line); background:var(--card); color:var(--ink); font-weight:600 }
+  .btn:hover { background:var(--soft) }
+  .btn.p { background:var(--acc); border-color:var(--acc); color:#fff }
+  .btn.p:hover { filter:brightness(1.08) }
+  .btn:disabled { opacity:.45; cursor:not-allowed }
+  .grow { flex:1 }
+
+  /* đăng listing (giữ id cũ cho lister.js) */
+  .step { display:grid; grid-template-columns:26px 1fr; gap:10px }
+  .step .no { width:26px; height:26px; border-radius:50%; background:var(--acc-soft); color:var(--acc); display:grid; place-items:center; font-weight:700; font-size:12.5px }
+  .step + .step { margin-top:14px; padding-top:14px; border-top:1px solid var(--line) }
+  .step h3 { margin:2px 0 6px; font-size:13.5px }
+  select, input[type=number], input[type=text] { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--soft) }
+  input[type=number] { width:72px }
+  ol#list { margin:8px 0 0; padding-left:22px; max-height:240px; overflow:auto }
+  ol#list:empty { display:none }
+  ol#list li { padding:3px 0 }
+  li.done { color:var(--ok) } li.fail { color:var(--red) } li.cur { font-weight:700 }
+  #log { white-space:pre-wrap; font:11.5px/1.45 ui-monospace,Menlo,monospace; background:var(--soft); border:1px solid var(--line); border-radius:10px; padding:8px 10px; max-height:220px; overflow:auto; margin:10px 0 0 }
+  #log:empty { display:none }
+  .hint { background:var(--blue-soft); color:#264b9e; border-radius:10px; padding:8px 10px; font-size:12.5px }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px }
+  .imgs { display:grid; grid-template-columns:auto 1fr; gap:6px 10px; align-items:center; margin-top:8px }
+  .imgs .lb { font-size:13px; color:var(--mut) }
+  .imgs .v { display:flex; gap:8px; align-items:center; min-width:0 }
+  .imgs .v span { font-size:12.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  input[type=text] { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--soft) }
+  .pt { border-collapse:collapse; margin-top:8px; font-size:13px }
+  .pt th { text-align:left; font-size:12px; color:var(--mut); font-weight:600; padding:0 6px 4px 0 }
+  .pt td { padding:3px 6px 3px 0 }
+  .pt select { padding:5px 6px }
+  .btn.sm { padding:3px 7px; font-size:12px; margin-right:2px }
+  .ptw { overflow-x:auto }
+  @media (max-width:520px) { .tiles, .stats { grid-template-columns:repeat(2,1fr) } .acts { grid-template-columns:1fr } .run b { width:110px } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="logo">NFG</div>
+    <div><h1>Posh NFG</h1><small id="ver"></small></div>
+    <div class="chip" title="Shop của profile này"><i></i><span id="shopChip">chưa biết shop</span></div>
+  </div>
+  <nav>
+    <button data-tab="today" class="on"><span>🏠</span>Hôm nay <span class="badge" id="badge"></span></button>
+    <button data-tab="list"><span>📝</span>Đăng listing</button>
+    <button data-tab="setup"><span>⚙️</span>Cài đặt</button>
+  </nav>
+</header>
+
+<main>
+  <!-- ======== HÔM NAY ======== -->
+  <section class="tab on" id="tab-today">
+    <div class="card">
+      <h2>Cần xử lý <small id="repAt"></small><span class="grow"></span>
+        <button class="btn" id="refresh" title="Đọc lại">↻</button>
+</h2>
+      <div class="tiles" id="tiles"></div>
+      <div id="groups"></div>
+    </div>
+
+    <div class="card">
+      <h2>Thống kê nhanh <small>từ dữ liệu extension đã thấy</small></h2>
+      <div class="stats" id="stats"></div>
+      <div class="mut" id="stats2" style="margin-top:8px"></div>
+    </div>
+
+    <div class="card">
+      <h2>Việc nhanh <small>bấm để chạy — mở tab Poshmark, tự làm</small></h2>
+      <div class="acts">
+        <button class="act main half" data-go="fulfill"><span class="ic">📦</span><b>Tải label + cảm ơn</b><span>Tải label mọi đơn chưa ship (= mark shipped), nhắn cảm ơn khách</span></button>
+        <button class="act main half" data-go="fulfillNt"><span class="ic">📦</span><b>Tải label, không cảm ơn</b><span>Tải label mọi đơn chưa ship (= mark shipped), không nhắn gì</span></button>
+        <button class="act" data-go="inbox" style="grid-column:1 / -1"><span class="ic">📥</span><b>Hộp thư khách</b><span>Đọc comment + tin nhắn mới từ Thông báo rồi mở hộp thư để trả lời (trong hộp thư có nút "↻ Quét lại")</span></button>
+        <button class="act" data-go="msg"><span class="ic">💬</span><b>Nhắn theo trạng thái</b><span>Đang đi / đã giao / hoàn tất (14 ngày)</span></button>
+        <button class="act" data-go="bundle"><span class="ic">🎁</span><b>Bundle + offer</b><span>Khách like ≥ 2 áo: gom bundle, gửi offer</span></button>
+        <button class="act" data-go="offers"><span class="ic">🤝</span><b>Xử lý offer khách</b><span>Accept nếu chỉ thấp hơn giá ≤ $2, còn lại counter giá − $2</span></button>
+        <button class="act" data-go="follow"><span class="ic">👥</span><b>Auto follow</b><span id="folHint">Follow lại người follow / share shop</span></button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Lần chạy gần nhất</h2>
+      <div class="runs" id="runs"></div>
+    </div>
+  </section>
+
+  <!-- ======== ĐĂNG LISTING ======== -->
+  <section class="tab" id="tab-list">
+    <div class="card">
+      <div class="step"><div class="no">1</div><div>
+        <h3>Chọn thư mục mockup</h3>
+        <div class="row"><button class="btn" id="pickDay">📁&nbsp;Chọn thư mục mockup</button><span id="daySt" class="mut">thư mục nào có listings.txt (ở gốc hoặc trong mockup/), vd Downloads/POD-Data/29-11-2026</span></div>
+      </div></div>
+      <div class="step"><div class="no">2</div><div>
+        <h3>Chọn mẫu</h3>
+        <div class="row">Số mẫu <input id="n" type="number" min="1" value="5"><button class="btn" id="plan">🎲&nbsp;Chọn ngẫu nhiên</button></div>
+        <ol id="list"></ol>
+      </div></div>
+      <div class="step"><div class="no">3</div><div>
+        <h3>Đăng</h3>
+        <div class="row"><button class="btn p" id="start" disabled>▶&nbsp;Bắt đầu đăng</button><button class="btn" id="stop" disabled>⏸&nbsp;Dừng sau mẫu này</button></div>
+        <div class="mut" style="margin-top:6px">Để cửa sổ này mở trong lúc chạy. Extension mở tab Poshmark ở cửa sổ chính, điền form rồi tự bấm List.</div>
+        <pre id="log"></pre>
+      </div></div>
+    </div>
+    <div class="hint" id="setupHint" hidden>Chưa cài đặt xong — mở tab <b><span>⚙️</span>Cài đặt</b> trước.</div>
+  </section>
+
+  <!-- ======== CÀI ĐẶT ======== -->
+  <section class="tab" id="tab-setup">
+    <div class="card">
+      <h2>Đăng listing <small>1 lần mỗi profile</small></h2>
+      <div class="step"><div class="no">1</div><div>
+        <h3>Thư mục posh-data</h3>
+        <div class="row"><button class="btn" id="pickData">📁&nbsp;Chọn posh-data</button><span id="dataSt" class="mut">chưa chọn</span></div>
+      </div></div>
+      <div class="step"><div class="no">2</div><div>
+        <h3>Shop & ảnh của shop</h3>
+        <div class="row">Shop <select id="shop"></select><button class="btn" id="addShopBtn">➕&nbsp;Thêm shop</button></div>
+        <div class="row" id="addShopRow" hidden><input type="text" id="newShop" placeholder="tên shop trên Poshmark, vd danielle78999" size="32"><button class="btn p" id="addShopOk">Thêm</button><button class="btn" id="addShopNo">Huỷ</button></div>
+        <div id="addShopSt" class="mut"></div>
+        <div class="imgs" id="imgSlots"></div>
+        <div id="assetSt" class="mut" style="margin-top:4px">chưa chọn</div>
+      </div></div>
+    </div>
+    <div class="card" id="priceSet" hidden>
+      <h2>Giá theo loại áo <small>dùng chung với /dang-listing của Claude</small></h2>
+      <div class="mut">Mỗi dòng 1 loại áo. Tiêu đề listing có <b>từ khoá</b> của dòng nào thì lấy giá dòng đó, xét <b>từ trên xuống</b> (để Zip Hoodie trên Hoodie, Long Sleeve trên T-shirt). Dòng để trống từ khoá = loại mặc định. Giá nhập <code>17</code> hoặc khoảng <code>39-40</code> (lấy ngẫu nhiên). Giá 2 mặt dùng khi tiêu đề/mô tả có "front and back", "double-sided", "on the back"…; để trống = như 1 mặt.</div>
+      <div class="ptw"><table class="pt">
+        <thead><tr><th>Loại áo</th><th>Từ khoá trong tiêu đề</th><th>Giá 1 mặt</th><th>Giá 2 mặt</th><th>Giá gốc</th><th>Danh mục Posh</th><th>Size/color chart</th><th></th></tr></thead>
+        <tbody id="ptBody"></tbody>
+      </table></div>
+      <div class="row"><button class="btn" id="addType">➕&nbsp;Thêm loại áo</button><button class="btn p" id="savePrice">💾&nbsp;Lưu giá</button><span id="priceSt" class="mut"></span></div>
+    </div>
+    <div class="card" id="folSet">
+      <h2>Auto follow</h2>
+      <div class="mut" style="margin-bottom:8px">Follow người đã tương tác với shop → họ hay follow lại và xem closet. Nhịp ngẫu nhiên như người thật, gặp captcha/giới hạn là tự dừng.</div>
+      <div class="row"><label><input type="checkbox" data-fo="followers"> Người follow shop (follow lại)</label></div>
+      <div class="row"><label><input type="checkbox" data-fo="sharers"> Người share listing của shop</label></div>
+      <div class="row"><label><input type="checkbox" data-fo="likers"> Người like listing (follow/share không còn ai mới thì tự follow người like từng áo)</label></div>
+      <div class="row"><label><input type="checkbox" data-fo="withShare"> Tự follow khi community share closet của họ</label></div>
+      <div class="row">Mỗi lượt <input type="number" min="1" max="100" data-fo="perRun"> · mỗi ngày tối đa <input type="number" min="1" max="300" data-fo="perDay"> · trong <input type="number" min="1" max="14" data-fo="days"> ngày gần đây</div>
+      <div class="mut" id="folSt" style="margin-top:6px"></div>
+    </div>
+    <div class="card">
+      <h2>Thư mục tải về</h2>
+      <div class="mut">Label và orders.json lưu trong thư mục tải về của SunBrowser (nên đặt = <b>Documents/Fullfill</b>): <code>&lt;dd-mm-yyyy&gt;/&lt;shop&gt;/</code>.</div>
+    </div>
+  </section>
+</main>
+
+<script src="../report-lib.js"></script>
+<script src="listing-rules.js"></script>
+<script src="reservations.js"></script>
+<script src="lister.js"></script>
+<script src="dash.js"></script>
+</body>
+</html>

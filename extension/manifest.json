@@ -1,0 +1,50 @@
+{
+  "manifest_version": 3,
+  "name": "Posh NFG",
+  "version": "1.4.9",
+  "description": "Trợ lý shop Poshmark (bấm để chạy): lấy đơn & tải label, xử lý offer khách, hộp thư khách, nhắn theo trạng thái, bundle + offer, auto follow, đăng listing, việc cần xử lý + thống kê.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    },
+    "default_title": "Posh NFG – mở bảng điều khiển"
+  },
+  "permissions": [
+    "downloads",
+    "storage",
+    "tabs",
+    "scripting",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://poshmark.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://poshmark.com/*"
+      ],
+      "js": [
+        "msgkit.js",
+        "content.js",
+        "bundles.js",
+        "shoppers.js",
+        "messages.js",
+        "inbox.js",
+        "follow.js",
+        "offers.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

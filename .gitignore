@@ -1,0 +1,15 @@
+node_modules
+dist
+.env
+.env.local
+app/public/__test
+
+__pycache__/
+*.bak*
+*.zip
+.DS_Store
+.vercel/
+.vercel
+.env*
+
+!.env.example
