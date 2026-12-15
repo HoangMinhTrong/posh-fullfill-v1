@@ -61,10 +61,9 @@ Project Google Cloud `posh-fulfill`, chế độ Testing, bật Drive API + Shee
 - *Authorized JavaScript origins*: `http://localhost:5181`, `https://posh-fulfill.vercel.app`
 - Thành viên mới: thêm email vào **Test users**.
 
-### Deploy lại
-```bash
-cd app && npx vercel@latest deploy --prod
-```
+### Deploy web app
+
+Chạy `npm run check:all` từ thư mục gốc trước khi push. Khi GitHub nhận push lên `main`, Vercel tự build thư mục `app/` của dự án `posh-fulfill`. Kiểm tra mã commit và trạng thái Ready trong [Deployments](https://vercel.com/miu-f949/posh-fulfill/deployments) rồi mở [web app](https://posh-fulfill.vercel.app). Extension được cập nhật riêng trong SunBrowser.
 
 ### Chế độ tự chạy (0.3.2, cho tác vụ theo lịch của Claude)
 Mở `https://poshmark.com/seller-hub/sales#pf-auto-run` → extension tự quét và tải label **mọi đơn chưa ship** (không hỏi `confirm()`, vì Claude không được bấm hộp alert/confirm của trình duyệt). Trạng thái đọc ở `document.documentElement.dataset`: `pfVersion`, `pfShop`, `pfCount`, `pfStatus`, `pfDone='1'` khi xong. Tác vụ `poshmark-fulfill` (9h30) dùng chế độ này; phần web app (Kết nối Google → kéo thư mục → Ghi) vẫn do người làm.
