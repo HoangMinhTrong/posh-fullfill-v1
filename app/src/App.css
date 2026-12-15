@@ -367,3 +367,8 @@ tr.is-done .order { opacity: .6; }
 .chip-sides:hover { border-color: var(--brand); color: var(--text); }
 .chip-sides.two { background: var(--brand-soft); border-color: var(--brand); color: var(--brand); font-weight: 600; }
 .chip-zip { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--ok-soft); color: var(--ok); border: 1px solid var(--ok); }
+
+td.bundle-cell { background: color-mix(in srgb, var(--brand-soft) 32%, var(--card)); }
+.bundle-cell .cell { font-weight: 600; }
+.bundle-tag { display: inline-block; margin-right: 8px; white-space: nowrap; }
+.bundle-tag + .buyer { width: 128px; }

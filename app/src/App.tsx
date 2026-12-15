@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState }
 import type { CatalogEntry, LabelResult, PoshOrder, Row, Settings } from './types'
 import { catalogKey, loadCatalog, loadSettings, saveCatalogEntry, deleteCatalogEntry, saveSettings, storageLabel, DEFAULT_SETTINGS, loadColors, saveColors, resetColors, readFlashPod } from './storage'
 import { processLabel } from './label'
-import { buildRow, expandOrder, missing, prepareWrite, toCSV, toTSV, applySignals, sidesPatch, ZIP_TYPE } from './rows'
+import { buildRow, expandOrder, orderGroups, mergeBundleCell, bundleTotal, editBundle, type SharedField, missing, prepareWrite, toCSV, toTSV, applySignals, sidesPatch, ZIP_TYPE } from './rows'
 import { chartFor, setChart, chartFromFlashPod, DEFAULT_CHART, type ColorChart } from './colors'
 import ColorsView from './ColorsView'
 import { CAT_FIELDS } from './catalogFields'
@@ -392,50 +392,63 @@ export default function App() {
                       </tr>
                     </thead>
                     <tbody>
-                      {rows.map((r) => {
+                      {orderGroups(rows).flatMap(group => group.map((r, index) => {
+                        const bundle = group.length > 1 && group.every(x => x.done === r.done)
+                        const same = (field: keyof Row) => bundle && group.every(x => x[field] === r[field])
+                        const sharedOrder = same('buyer') && same('shop') && same('date')
+                        const edit = (field: SharedField, value: string) =>
+                          setRows(rs => editBundle(rs, group, field, value))
                         const miss = missing(r, settings)
-                        const cell = (f: keyof Row, w = 80, required = false, ph = '') => (
-                          <td>
-                            <input
-                              style={{ width: w }}
-                              className={'cell' + (required && !r[f] ? ' need' : '')}
-                              value={String(r[f] ?? '')}
-                              placeholder={ph}
-                              disabled={r.done}
-                              list={f === 'color' ? 'chart-' + (colorChart.colors[r.type] ? r.type : 'Classic T-Shirt') : undefined}
-                              title={f === 'color' && r.colorSrc ? `Màu lấy theo ${r.colorSrc}${r.colorHint ? ': ' + r.colorHint : ''}` : undefined}
-                              onChange={(e) => update(r.key, {
-                                [f]: e.target.value,
-                                ...(f === 'color' ? { colorSrc: 'tay', colorHint: '' } : {}),
-                                ...(f === 'type' ? { typeSrc: 'tay' } : {}),
-                                ...(f === 'mockupMS' ? { sides: e.target.value ? 2 : 1, sidesSrc: 'tay' } : {}),
-                              } as Partial<Row>)}
-                              onBlur={() => remember(rows.find((x) => x.key === r.key)!)}
-                            />
-                          </td>
-                        )
+                        const cell = (f: keyof Row, w = 80, required = false, ph = '') => {
+                          const merged = mergeBundleCell(group, f)
+                          if (merged && index > 0) return null
+                          const value = merged && (f === 'earning' || f === 'cost') ? bundleTotal(group, f) : String(r[f] ?? '')
+                          return (
+                            <td rowSpan={merged ? group.length : 1} className={merged ? 'bundle-cell' : undefined}>
+                              <input
+                                style={{ width: w }}
+                                className={'cell' + (required && !value ? ' need' : '')}
+                                value={value}
+                                placeholder={ph}
+                                disabled={r.done}
+                                list={f === 'color' ? 'chart-' + (colorChart.colors[r.type] ? r.type : 'Classic T-Shirt') : undefined}
+                                title={f === 'color' && r.colorSrc ? `Màu lấy theo ${r.colorSrc}${r.colorHint ? ': ' + r.colorHint : ''}` : undefined}
+                                onChange={(e) => merged && (f === 'earning' || f === 'tracking') ? edit(f, e.target.value) : update(r.key, {
+                                  [f]: e.target.value,
+                                  ...(f === 'color' ? { colorSrc: 'tay', colorHint: '' } : {}),
+                                  ...(f === 'type' ? { typeSrc: 'tay' } : {}),
+                                  ...(f === 'mockupMS' ? { sides: e.target.value ? 2 : 1, sidesSrc: 'tay' } : {}),
+                                } as Partial<Row>)}
+                                onBlur={() => remember(rows.find((x) => x.key === r.key)!)}
+                              />
+                            </td>
+                          )
+                        }
                         return (
                           <tr key={r.key} className={r.done ? 'is-done' : ''}>
                             <td className="sticky">
                               <div className="order">
                                 <div className="thumbs">
                                   {r.order.image ? <img className="prod" src={r.order.image} alt="" /> : <div className="prod empty">👕</div>}
-                                  {r.label?.preview && <img className="lbl" src={r.label.preview} alt="label" title={r.label.fileName} />}
+                                  {(!same('labelLink') || index === 0) && r.label?.preview && <img className="lbl" src={r.label.preview} alt="label" title={r.label.fileName} />}
                                 </div>
                                 <div className="order-info">
-                                  <input placeholder="Tên khách" className={'cell buyer' + (r.buyer ? '' : ' need')} value={r.buyer} disabled={r.done} onChange={(e) => update(r.key, { buyer: e.target.value })} />
-                                  <div className="meta">
-                                    {r.shop ? <span className="tag">{settings.accMap[r.shop] ?? '?'}</span> : null}
-                                    {r.shop ? <span>{r.shop}</span> : <input placeholder="shop" className="cell need" style={{ width: 110 }} value={r.shop} onChange={(e) => update(r.key, { shop: e.target.value })} />}
-                                    <span>· {r.date.split('-').reverse().slice(0, 2).join('/')}</span>
-                                  </div>
+                                  {bundle && <span className="tag bundle-tag">Bundle {r.order.part?.i}/{r.order.part?.n}</span>}
+                                  {(!sharedOrder || index === 0) && <>
+                                    <input placeholder="Tên khách" className={'cell buyer' + (r.buyer ? '' : ' need')} value={r.buyer} disabled={r.done} onChange={(e) => sharedOrder ? edit('buyer', e.target.value) : update(r.key, { buyer: e.target.value })} />
+                                    <div className="meta">
+                                      {r.shop ? <span className="tag">{settings.accMap[r.shop] ?? '?'}</span> : null}
+                                      {r.shop ? <span>{r.shop}</span> : <input placeholder="shop" className="cell need" style={{ width: 110 }} value={r.shop} onChange={(e) => sharedOrder ? edit('shop', e.target.value) : update(r.key, { shop: e.target.value })} />}
+                                      <span>· {r.date.split('-').reverse().slice(0, 2).join('/')}</span>
+                                    </div>
+                                  </>}
                                   <div className="title" title={r.order.title}>{r.order.title || <i>{r.key}</i>}</div>
                                 </div>
                               </div>
                             </td>
                             <td>
                               {r.done ? (
-                                <span className="badge done">✓ Dòng {r.sheetRow}{r.labelLink && <> · <a href={r.labelLink} target="_blank">label</a></>}</span>
+                                <span className="badge done">✓ Dòng {r.sheetRow}{r.labelLink && (!same('labelLink') || index === 0) && <> · <a href={r.labelLink} target="_blank">label</a></>}</span>
                               ) : r.skipped ? (
                                 <span className="badge bad" title={r.skipped}>Đã có trong sheet</span>
                               ) : miss.length ? (
@@ -463,7 +476,7 @@ export default function App() {
                             </td>
                             {cell('size', 48, true)}
                             {cell('color', 100, true, 'vd Black')}
-                            {cell('earning', 64, true)}
+                            {cell('earning', 74, !r.order.part || r.order.part.i === 1)}
                             {cell('cost', 56)}
                             {cell('type', 130)}
                             {cell('tech', 56)}
@@ -478,7 +491,7 @@ export default function App() {
                             <td><button className="btn text danger" title="Xoá dòng này khỏi danh sách" disabled={!!busy} onClick={() => removeRow(r)}>✕</button></td>
                           </tr>
                         )
-                      })}
+                      }))}
                     </tbody>
                   </table>
                 </div>

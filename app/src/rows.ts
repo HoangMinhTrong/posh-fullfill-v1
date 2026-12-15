@@ -66,29 +66,59 @@ export function expandOrder(o: PoshOrder): PoshOrder[] {
 
 const num = (v: string) => { const n = Number(String(v).replace(',', '.')); return v === '' || !isFinite(n) ? 0 : n }
 
+// Dùng cùng thứ tự cho bảng và Sheet, không thay đổi danh sách gốc.
+export function orderGroups(rows: Row[]): Row[][] {
+  const groups = new Map<string, Row[]>()
+  for (const r of rows) {
+    const id = r.order.part && r.order.baseId
+    const key = id ? 'bundle:' + id : 'row:' + r.key
+    const group = groups.get(key)
+    if (group) group.push(r)
+    else groups.set(key, [r])
+  }
+  return Array.from(groups.values(), group =>
+    group.sort((a, b) => (a.order.part?.i ?? 0) - (b.order.part?.i ?? 0)))
+}
+
+// Dữ liệu cũ có thể đã chia earning ra nhiều áo.
+export function bundleTotal(group: Row[], field: 'earning' | 'cost'): string {
+  const values = group.map(r => r[field]).filter(v => v !== '')
+  if (!values.length) return ''
+  if (values.length === 1) return values[0]
+  return String(Math.round(values.reduce((sum, v) => sum + num(v), 0) * 100) / 100)
+}
+
+// Khi còn sửa, từng áo có thể đổi size, màu, loại, công nghệ in và chi phí độc lập.
+export function mergeBundleCell(group: Row[], field: keyof Row): boolean {
+  const first = group[0]
+  if (group.length < 2 || !group.every(r => r.done === first.done)) return false
+  if (field === 'earning' || (first.done && field === 'cost')) return true
+  if (field !== 'tracking' && !(first.done && ['size', 'color', 'type', 'tech'].includes(field))) return false
+  return group.every(r => r[field] === first[field])
+}
+
+export type SharedField = 'buyer' | 'shop' | 'tracking' | 'earning'
+
+export function editBundle(rows: Row[], group: Row[], field: SharedField, value: string): Row[] {
+  const keys = new Set(group.map(r => r.key))
+  return rows.map(r => keys.has(r.key) && !r.done
+    ? { ...r, [field]: field === 'earning' && r.key !== group[0].key ? '' : value }
+    : r)
+}
+
 // Xếp các dòng sắp ghi: áo của cùng một bundle nằm liền nhau theo thứ tự 1..n.
 // Bundle chưa đủ áo sẵn sàng → giữ lại cả đơn (không ghi lẻ từng áo).
 // Dòng đầu bundle: Earning tổng + Cost = cộng cost mọi áo; dòng sau Earning/Cost trống.
 // merges: vị trí (tính từ 0 trong danh sách trả về) + số dòng của mỗi bundle, để gộp ô G/H/K/L/Q/AB.
 export function prepareWrite(todo: Row[]): { rows: Row[]; held: Row[]; merges: { start: number; n: number }[] } {
-  const groups = new Map<string, Row[]>()
-  const order: string[] = []
-  for (const r of todo) {
-    const k = r.order.part ? r.order.baseId || r.key : r.key
-    if (!groups.has(k)) { groups.set(k, []); order.push(k) }
-    groups.get(k)!.push(r)
-  }
   const rows: Row[] = [], held: Row[] = [], merges: { start: number; n: number }[] = []
-  for (const k of order) {
-    const g = groups.get(k)!
+  for (const g of orderGroups(todo)) {
     const n = g[0].order.part?.n
     if (!n) { rows.push(...g); continue }
     if (g.length < n) { held.push(...g); continue }
-    g.sort((a, b) => a.order.part!.i - b.order.part!.i)
-    // cộng cả earning (dòng sau thường trống; danh sách lưu từ bản cũ đã chia tiền thì cộng lại cho đúng tổng)
-    const earn = g.reduce((s, r) => s + num(r.earning), 0)
-    const earning = g.some((r) => r.earning !== '') ? String(Math.round(earn * 100) / 100) : ''
-    const total = g.reduce((s, r) => s + num(r.cost), 0)
+    const rawEarning = bundleTotal(g, 'earning')
+    const earning = rawEarning === '' ? '' : String(Math.round(num(rawEarning) * 100) / 100)
+    const total = num(bundleTotal(g, 'cost'))
     merges.push({ start: rows.length, n })
     g.forEach((r, i) => rows.push({
       ...r,

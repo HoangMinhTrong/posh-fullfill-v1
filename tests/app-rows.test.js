@@ -339,3 +339,47 @@ test('orders.json có imageBack (extension 1.4.1): mặt sau riêng → Mockup M
   const parts = R.expandOrder({ ...o, items: [{ title: 'A', size: 'L', image: mt, sides: 2, imageBack: back }, { title: 'B', size: 'M', image: back }] })
   assert.equal(parts[0].imageBack, back); assert.equal(parts[1].imageBack, undefined); assert.equal(parts[1].sides, undefined)
 })
+
+test('bảng bundle: gom theo mã đơn, không gom khách mua hai đơn, giữ thứ tự gốc', () => {
+  const [a, b] = R.expandOrder(BUNDLE).map(o => R.buildRow(o, {}, S))
+  const other = R.buildRow({ ...BUNDLE, orderId: 'other', items: [] }, {}, S)
+  const rows = [b, other, a]
+  const groups = R.orderGroups(rows)
+  assert.deepEqual(groups, [[a, b], [other]])
+  assert.deepEqual(rows, [b, other, a])
+  assert.equal(R.bundleTotal(groups[0], 'earning'), '33.6')
+  for (const field of ['tracking', 'buyer', 'shop']) {
+    const edited = R.editBundle(rows, groups[0], field, 'new')
+    assert.deepEqual(edited.map(x => x[field]), ['new', other[field], 'new'])
+  }
+})
+
+test('bảng bundle: sửa tổng earning cũ không cộng trùng, cost từng áo vẫn riêng', () => {
+  const rows = R.expandOrder(BUNDLE).map((o, i) => ({
+    ...R.buildRow(o, {}, S), earning: '21.08', cost: i ? '9,49' : '5,49',
+  }))
+  assert.equal(R.bundleTotal(rows, 'earning'), '42.16')
+  assert.equal(R.bundleTotal(rows, 'cost'), '14.98')
+  const edited = R.editBundle(rows, rows, 'earning', '44,25')
+  assert.deepEqual(edited.map(x => x.earning), ['44,25', ''])
+  assert.deepEqual(edited.map(x => x.cost), ['5,49', '9,49'])
+  assert.deepEqual(R.prepareWrite(edited).rows.map(x => x.earning), ['44.25', ''])
+  const done = edited.map(x => ({ ...x, done: true }))
+  assert.deepEqual(R.editBundle(done, done, 'earning', '0'), done)
+})
+
+test('gộp ô bundle: chỉ gộp thuộc tính áo trùng nhau khi đã ghi, giữ riêng design', () => {
+  const rows = R.expandOrder(BUNDLE).map(o => ({ ...R.buildRow(o, {}, S), color: 'Black', tracking: '123' }))
+  const done = rows.map(x => ({ ...x, done: true }))
+  for (const field of ['earning', 'tracking']) assert.equal(R.mergeBundleCell(rows, field), true)
+  for (const field of ['size', 'color', 'tech', 'cost', 'type']) {
+    assert.equal(R.mergeBundleCell(rows, field), false)
+    assert.equal(R.mergeBundleCell(done, field), true)
+  }
+  for (const field of ['size', 'color', 'tech', 'type', 'tracking']) {
+    assert.equal(R.mergeBundleCell([done[0], { ...done[1], [field]: 'different' }], field), false)
+  }
+  assert.equal(R.mergeBundleCell(done, 'designMT'), false)
+  assert.equal(R.mergeBundleCell([done[0], rows[1]], 'earning'), false)
+  assert.equal(R.mergeBundleCell([rows[0]], 'earning'), false)
+})
