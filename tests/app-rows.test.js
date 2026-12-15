@@ -7,19 +7,22 @@ const os = require('os')
 
 // Node ≥ 22.18 / 24 đọc thẳng file .ts (bỏ phần khai báo kiểu). Chép rows.ts ra thư mục tạm, thay './storage'
 // (cần Google API) bằng bản giả chỉ có catalogKey.
-let R, C, G, L
+let R, C, G, L, F
 test.before(async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-rows-'))
   const SRC = path.join(__dirname, '..', 'app', 'src')
   const fix = (t) => t
+    .replace("from './rows'", "from './rows.ts'")
+    .replace("from './sheetBundles'", "from './sheetBundles.ts'")
     .replace(/from '\.\/storage'/, "from './storage-stub.mjs'")
     .replace(/from '\.\/types'/, "from './types-stub.mjs'")
     .replace(/from '\.\/colors'/, "from './colors.ts'")
     .replace(/from '\.\/chart-data'/, "from './chart-data.ts'")
-  for (const f of ['rows.ts', 'colors.ts', 'chart-data.ts', 'garment.ts']) fs.writeFileSync(path.join(dir, f), fix(fs.readFileSync(path.join(SRC, f), 'utf8')))
+  for (const f of ['rows.ts', 'colors.ts', 'chart-data.ts', 'garment.ts', 'fulfillment.ts', 'sheetBundles.ts']) fs.writeFileSync(path.join(dir, f), fix(fs.readFileSync(path.join(SRC, f), 'utf8')))
   fs.writeFileSync(path.join(dir, 'storage-stub.mjs'), 'export const catalogKey = (t) => String(t).toLowerCase()\n')
   fs.writeFileSync(path.join(dir, 'types-stub.mjs'), 'export {}\n')
   const url = (f) => require('url').pathToFileURL(path.join(dir, f)).href
+  F = await import(url('fulfillment.ts'))
   R = await import(url('rows.ts'))
   C = await import(url('colors.ts'))
   G = await import(url('garment.ts'))
@@ -502,5 +505,98 @@ test('gộp giả lập chỉ định dạng sáu cột, giữ dòng đầu, cô
     const moved = structuredClone(grid)
     moved[1][i].effectiveValue.stringValue = 'different'
     assert.throws(() => simulatedRequests(7, 1790, group, moved))
+  }
+})
+
+const demoRows = () => R.expandOrder(BUNDLE).map((o, i) => ({
+  ...R.buildRow(o, {}, S), cost: i ? '9,49' : '5,49', color: 'Black',
+  tracking: '000123', label: { cropped: new Uint8Array([1]) },
+}))
+function demoSheet(revision) {
+  const cells = (...values) => values.map(formattedValue => ({ formattedValue }))
+  return F.sheetState(7, revision, [
+    cells('Date', '29/11/2026'), cells('Buyer', BUNDLE.buyer),
+    [{ formattedValue: 'Tracking' }, { formattedValue: '000 123', note: 'Posh Fulfill ID: old' }],
+    cells('Label', 'pdf', '', 'other-pdf'),
+  ])
+}
+test('1.5: chặn theo ID gốc hoặc tracking, cùng khách cùng ngày chỉ cảnh báo', () => {
+  const state = demoSheet()
+  const row = demoRows()[0]
+  assert.equal(state.nextRow, 5)
+  assert.equal(state.history[0].order, 'old')
+  assert.equal(state.history[0].label, 'pdf')
+  assert.match(F.duplicate(row, state), /Tracking/)
+  const next = { ...row, tracking: '456' }
+  assert.equal(F.duplicate(next, state), '')
+  assert.match(F.buyerWarning(next, state), /cùng ngày/)
+  assert.equal(F.buyerWarning({ ...next, date: '2025-11-29' }, state), '')
+  assert.match(F.duplicate({ ...next, order: { ...next.order, baseId: 'old' } }, state), /Order ID/)
+})
+test('1.5: từng lượt ghi thay đúng phiên bản trong cùng batch, giữ ROI, công thức và tracking có số 0', () => {
+  const rows = R.prepareWrite(demoRows()).rows
+  const requests = F.sheetRequests(demoSheet('old-revision'), rows, S)
+  assert.deepEqual(requests[0], { deleteNamedRange: { namedRangeId: 'old-revision' } })
+  const named = requests[1].addNamedRange.namedRange
+  assert.equal(named.name, F.revisionName(7))
+  assert.equal(named.range.startRowIndex, 4)
+  assert.equal(named.range.endRowIndex, 6)
+  assert.ok(F.sheetRequests(demoSheet(), rows, S)[0].addNamedRange)
+  const updates = requests.slice(2).map(x => x.updateCells)
+  const at = (i,c) => updates.find(x => x.start.rowIndex === i && x.start.columnIndex === c).rows[0].values
+  assert.equal(at(4,27)[0].userEnteredValue.stringValue, '000123')
+  assert.equal(at(4,27)[0].note, 'Posh Fulfill ID: ' + BUNDLE.orderId)
+  assert.match(at(4,3)[4].userEnteredValue.formulaValue, /SUBSTITUTE\(G5/)
+  assert.equal(at(4,3)[8].userEnteredValue.numberValue, 14.98)
+  assert.deepEqual(at(5,3)[7], {})
+  assert.equal(at(5,3).length, 8)
+  assert.ok(updates.every(x => x.start.columnIndex > 12 || x.start.columnIndex + x.rows[0].values.length <= 12))
+})
+test('1.5: bundle có đúng một label và một tổng khi xuất, giữ cả đơn nếu thiếu một áo', () => {
+  const rows = demoRows()
+  const plan = F.planOrders([rows], S)
+  assert.equal(plan.ready.length, 1)
+  assert.equal(plan.output.length, 2)
+  assert.deepEqual(plan.output.map(r => [r.earning, r.cost]), [['33.6','14.98'],['','']])
+  assert.equal(F.planOrders([rows.slice(1)], S).output.length, 0)
+  for (const change of [{ color: '' }, { tracking: 'other' }, { label: {} }, { cost: 'abc' }, { done: true }])
+    assert.equal(F.planOrders([[rows[0], { ...rows[1], ...change }]], S).ready.length, 0)
+})
+test('1.5: trùng trong cùng lượt bị chặn kể cả khi lọc ẩn đơn kia', () => {
+  const rows = demoRows()
+  const other = [{ ...rows[0], key: 'other', order: { orderId: 'other' } }]
+  assert.equal(F.planOrders([rows], S, [rows, other]).ready.length, 0)
+  assert.equal(F.planOrders([rows], S, [rows, rows]).ready.length, 0)
+})
+test('1.6: tìm theo ID, tracking, tên mẫu và lọc không làm tách bundle', () => {
+  const group = demoRows()
+  const show = change => F.matches(group, { ...F.initial, ...change }, new Map())
+  for (const q of [BUNDLE.orderId, BUNDLE.buyer.toUpperCase(), '00123', 'Pastel']) assert.ok(show({ q }))
+  assert.ok(show({ status: 'bundle', type: 'Sweatshirt', shop: BUNDLE.shop, date: BUNDLE.date }))
+  assert.ok(show({ status: 'design' }))
+  assert.equal(show({ tech: 'invalid' }), false)
+  assert.equal(show({ status: 'done' }), false)
+  assert.equal(F.matches(group.map(r => ({ ...r, done: true })), { ...F.initial, hideDone: true }, new Map()), false)
+})
+test('1.6: sửa hàng loạt bảo vệ dòng đã ghi, giữ cost nhập tay và đánh dấu màu thủ công', () => {
+  const [r] = demoRows()
+  const done = { ...r, done: true }
+  assert.equal(F.patchItem(done, 'tech', 'ABC', S), done)
+  assert.equal(F.patchItem(r, 'color', 'Red', S).colorSrc, 'tay')
+  assert.equal(F.patchItem(r, 'type', 'Hoodie', S).cost, r.cost)
+  assert.equal(F.patchItem({ ...r, cost: '' }, 'type', 'Hoodie', { ...S, costs: { 'Hoodie|L': '12' } }).cost, '12')
+})
+
+test('1.5: bảo vệ dữ liệu nhập tay dù các cột xác định dòng trống chưa có nội dung', () => {
+  const row = Array(27).fill('')
+  row[6] = '=F10'
+  row[10] = '=L9'
+  row[11] = 'ROI'
+  row[12] = 1
+  assert.doesNotThrow(() => F.verifyDestination(10, [row]))
+  for (const j of [0,6,10,12,13,25,26]) {
+    const changed = [...row]
+    changed[j] = 0
+    assert.throws(() => F.verifyDestination(10, [row, changed]), /Dòng 11/)
   }
 })

@@ -95,6 +95,10 @@ Làm cho **từng profile shop**:
 
 ## 4. Các nút khác trong web app
 
+**Web 1.6.0** · Tải lại trang trên các máy trước khi làm chung. Khi gặp lỗi, dùng **Thử lại** trên cùng trình duyệt. Nếu cùng khách mua nhiều đơn trong ngày, so tracking ở bước xác nhận. Nếu app báo trùng, mở **Lịch sử fulfill** để xem dòng gốc.
+
+**Bộ lọc quyết định các đơn được ghi và xuất**. Một áo khớp thì bảng hiện cả bundle. Ô chọn đầu dòng chỉ dùng cho sửa hàng loạt. Cột hiển thị cho phép ẩn bớt cột hoặc ghim thêm một cột cạnh Đơn hàng. Xoá toàn bộ danh sách áp dụng cả với các đơn bị ẩn.
+
 | Nút | Dùng khi |
 |---|---|
 | **Copy dòng** | Muốn tự dán vào sheet (dán vào cột B) |

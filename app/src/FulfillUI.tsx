@@ -33,15 +33,6 @@ export function Steps({ step }: { step: number }) {
   )
 }
 
-export function Stat({ label, value, tone }: { label: string; value: number; tone?: 'ok' | 'warn' | 'done' }) {
-  return (
-    <div className={'stat ' + (tone ?? '')}>
-      <div className="stat-value">{value}</div>
-      <div className="stat-label">{label}</div>
-    </div>
-  )
-}
-
 export function GoogleIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true">

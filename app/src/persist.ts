@@ -16,9 +16,10 @@ function open(): Promise<IDBDatabase> {
 async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await open()
   return new Promise((res, rej) => {
-    const q = fn(db.transaction(STORE, mode).objectStore(STORE))
-    q.onsuccess = () => res(q.result)
-    q.onerror = () => rej(q.error)
+    const transaction = db.transaction(STORE, mode)
+    const q = fn(transaction.objectStore(STORE))
+    transaction.oncomplete = () => { db.close(); res(q.result) }
+    transaction.onabort = () => { db.close(); rej(transaction.error ?? new Error('Không lưu được dữ liệu trên máy')) }
   })
 }
 

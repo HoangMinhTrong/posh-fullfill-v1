@@ -10,7 +10,7 @@ Không còn lịch tự chạy, giảm giá listing, offer to likers hay file b�
 
 ## Phát triển v1
 
-Thư mục chính là `~/Documents/posh-fullfill-v1` (Posh NFG 1.4.9). Xem [bản đồ mã nguồn](AGENTS.md) để tìm file theo chức năng và [hướng dẫn vận hành](HUONG-DAN-TEAM.md) cho team.
+Thư mục chính là `~/Documents/posh-fullfill-v1` (web 1.6.0, extension Posh NFG 1.4.9). Xem [bản đồ mã nguồn](AGENTS.md) để tìm file theo chức năng và [hướng dẫn vận hành](HUONG-DAN-TEAM.md) cho team.
 
 Dùng Node 24. Chạy tại thư mục gốc, cài phụ thuộc bằng `npm --prefix app ci` trên máy mới. Cấu hình riêng đặt trong `app/.env.local` theo `app/.env.example`.
 
@@ -87,6 +87,16 @@ Mỗi lần đăng:
 - Sửa `posh-lib.js` trong plugin posh-auto thì copy lại vào `extension/lister/`.
 
 ## Cột ghi vào sheet
-B Month · C Date · D Team · E Seller · F Tên acc · G ID Cus. · H công thức ID Order (app ghi lại đúng công thức) · I Size · J Color · K Earning · L Cost (nếu có) · (M ROI, không ghi) · N SL=1 · P Loại · Q Label · R Công nghệ in · S/T Design MT/MS · U Mockup MT (ảnh listing) · V Mockup MS · (W Image MT, X Sleeve Left, Y Sleeve Right: để trống) · Z Variant · AA Note · AB Tracking (đổi từ Z sang AB ngày 08-12-2026).
+B Month · C Date · D Team · E Seller · F Tên acc · G ID Cus. · H công thức ID Order (app ghi lại đúng công thức) · I Size · J Color · K Earning · L Cost (nếu có) · (M ROI, không ghi) · N SL=1 · P Loại · Q Label · R Công nghệ in · S/T Design MT/MS · U Mockup MT (ảnh listing) · V Mockup MS · W Image MT để trống · X Sleeve Left · Y Sleeve Right · Z Variant · AA Note · AB Tracking (đổi từ Z sang AB ngày 08-12-2026).
 
-Dòng mới = dòng đầu tiên sau dòng cuối có C hoặc G. Bỏ qua đơn trùng tracking hoặc trùng buyer + ngày.
+## Web 1.5.0 — ghi và phục hồi
+
+- App xét các cột C, G, Q và AB, đọc lại trước khi ghi và kiểm tra vùng B:AB. Cột M giữ nguyên. App cho phép công thức mẫu B/H/L và SL = 1 ở N.
+- Mỗi lần ghi thay vùng có tên `PF_WRITE_V1_<sheetId>` trong cùng yêu cầu batchUpdate với dữ liệu. Dành tên này cho app. Khi hai máy cùng dùng phiên bản mới, lượt ghi gặp xung đột cần thử lại. Sửa tay và phiên bản cũ không tham gia cơ chế này.
+- Order ID gốc nằm trong ghi chú AB của đơn mới. Đơn cũ chưa có ghi chú được đối chiếu bằng tracking. Trùng tên khách và ngày sẽ hiện cảnh báo lúc xác nhận.
+- Thử lại trên cùng trình duyệt để dùng lại PDF. App lưu trạng thái trong IndexedDB, giữ ID Drive theo đơn, tracking và dấu kiểm tra PDF trên máy.
+- Thống kê, tải PDF, CSV, Copy và ghi Sheet xét cả bundle. Thiếu một áo thì giữ cả đơn.
+
+## Web 1.6.0 — thao tác với bảng
+
+Chọn thẻ thống kê, tìm theo tên khách, tracking, Order ID hoặc tiêu đề. Lọc thêm theo shop, loại áo, công nghệ và ngày. Kết quả giữ cả bundle. Các nút ghi và xuất áp dụng cho đơn đủ điều kiện đang lọc. Ô chọn dùng để sửa hàng loạt. Bấm nhãn Bundle để thu gọn, Enter hoặc Shift+Enter để chuyển ô. Cột hiển thị và tuỳ chọn ẩn đơn đã ghi lưu theo trình duyệt. Mở Lịch sử fulfill để xem các dòng có tracking trên Sheet.

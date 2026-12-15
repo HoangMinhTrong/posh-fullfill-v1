@@ -102,7 +102,7 @@ export type SharedField = 'buyer' | 'shop' | 'tracking' | 'earning'
 export function editBundle(rows: Row[], group: Row[], field: SharedField, value: string): Row[] {
   const keys = new Set(group.map(r => r.key))
   return rows.map(r => keys.has(r.key) && !r.done
-    ? { ...r, [field]: field === 'earning' && r.key !== group[0].key ? '' : value }
+    ? { ...r, skipped: field === 'tracking' ? undefined : r.skipped, [field]: field === 'earning' && r.key !== group[0].key ? '' : value }
     : r)
 }
 

@@ -15,6 +15,8 @@ Làm việc tại `~/Documents/posh-fullfill-v1`. Bản trong `Build Tool/posh-f
 | Danh mục, cài đặt, giao diện | app/src/CatalogView.tsx, catalogFields.ts, SettingsView.tsx, FulfillUI.tsx | Build web và kiểm tra tab vừa sửa |
 | Lưu đơn, dữ liệu dùng chung, Drive và Sheet | app/src/persist.ts, storage.ts, google.ts | app-rows.test.js cho phần chuẩn bị dòng |
 | Gộp bundle trên Sheet và thử lại | app/src/sheetBundles.ts, google.ts | app-rows.test.js |
+| Trùng đơn, kiểm tra vùng ghi, giao dịch Sheet | app/src/fulfillment.ts, google.ts | app-rows.test.js |
+| Lọc, ghim cột, sửa hàng loạt và lịch sử | app/src/useOrders.ts, OrderTools.tsx, SheetHistory.tsx | app-rows.test.js và thử trên trình duyệt |
 | Điều phối nhập đơn và ghi Google | app/src/App.tsx, hàm ingest và pushGoogle | Kiểm tra với dữ liệu thử |
 
 ## Khi thay đổi

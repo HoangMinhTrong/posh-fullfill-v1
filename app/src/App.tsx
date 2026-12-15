@@ -1,19 +1,23 @@
+import SheetHistory from './SheetHistory'
+import { OrderTools } from './OrderTools'
+import { useOrders } from './useOrders'
+import { buyerWarning, columns, initial, duplicate, orderId, patchItem, type BulkField, type Column } from './fulfillment'
 import { mergeMessage } from './sheetBundles'
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import type { CatalogEntry, LabelResult, PoshOrder, Row, Settings } from './types'
 import { catalogKey, loadCatalog, loadSettings, saveCatalogEntry, deleteCatalogEntry, saveSettings, storageLabel, DEFAULT_SETTINGS, loadColors, saveColors, resetColors, readFlashPod } from './storage'
 import { processLabel } from './label'
-import { buildRow, expandOrder, orderGroups, mergeBundleCell, bundleTotal, editBundle, type SharedField, missing, prepareWrite, toCSV, toTSV, applySignals, sidesPatch, ZIP_TYPE } from './rows'
+import { buildRow, expandOrder, mergeBundleCell, bundleTotal, editBundle, type SharedField, missing, prepareWrite, toCSV, toTSV, applySignals, sidesPatch, ZIP_TYPE } from './rows'
 import { chartFor, setChart, chartFromFlashPod, DEFAULT_CHART, type ColorChart } from './colors'
 import ColorsView from './ColorsView'
 import { CAT_FIELDS } from './catalogFields'
 import { CatalogView } from './CatalogView'
 import { SettingsView } from './SettingsView'
-import { NameModal, Steps, Stat, GoogleIcon } from './FulfillUI'
+import { NameModal, Steps, GoogleIcon } from './FulfillUI'
 import { filesFromDrop, download, labelName } from './files'
 import { useOrderDetection } from './useOrderDetection'
 import { loadRows, saveRows } from './persist'
-import { googleConfigured, preloadGoogle, signIn, isSignedIn, ensureDayFolder, uploadPdf, readSheetState, isDuplicate, writeRows, retryBundle } from './google'
+import { googleConfigured, preloadGoogle, signIn, isSignedIn, ensureDayFolder, pdfDigest, uploadPdf, readSheetState, writeRows, retryBundle } from './google'
 import { readDesignHistory, listingIdOf, type DesignPair } from './designs'
 import DesignPicker from './DesignPicker'
 import DesignCheck from './DesignCheck'
@@ -154,6 +158,18 @@ export default function App() {
   }
 
   async function ingest(files: File[]) {
+    if (busy) return
+    setBusy('Đang nhập đơn…')
+    try {
+      await importFiles(files)
+    } catch (e) {
+      addLog('⚠ Không nhập được đơn: ' + String(e))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function importFiles(files: File[]) {
     const jsons = files.filter((f) => f.name.toLowerCase().endsWith('.json'))
     const pdfs = files.filter((f) => f.name.toLowerCase().endsWith('.pdf'))
     if (!jsons.length && !pdfs.length) return addLog('⚠ Không thấy file đơn (.json) hay label (.pdf) nào trong thứ vừa thả')
@@ -177,9 +193,18 @@ export default function App() {
       orders.splice(0, orders.length, ...orders.filter((o) => !(o && o.labelDownloaded === false)))
     }
     const byId = new Map<string, Row>(rows.map((r) => [r.key, r]))
+    // Một đơn đã tách bundle không được nhập lại thành một áo hoặc lẫn hai phiên bản khác số lượng.
+    const existing = new Map(rows.filter(r => r.order.title).map(r => [orderId(r), r.order.part?.n ?? 1]))
     for (const o of orders.flatMap((x) => (x && x.orderId ? expandOrder(x) : []))) {
       if (!o.orderId) continue
+      const base = o.baseId || o.orderId
+      if (existing.has(base) && existing.get(base) !== (o.part?.n ?? 1)) {
+        if (!o.part || o.part.i === 1) addLog(`⚠ Đơn ${base} đã đổi số áo. Kiểm tra bản cũ trước khi nhập lại.`)
+        continue
+      }
+      existing.set(base, o.part?.n ?? 1)
       const prev = byId.get(o.orderId)
+      if (prev?.done || prev?.order.title) continue
       const row = buildRow(o, catalog, settings)
       byId.set(o.orderId, prev ? { ...row, label: prev.label, tracking: prev.tracking || row.tracking } : row)
     }
@@ -199,7 +224,7 @@ export default function App() {
         setRows((rs) => {
           // đơn bundle: mọi dòng có cùng mã đơn gốc dùng chung label này
           const hit = (r: Row) => r.key === key || r.order.baseId === key
-          if (rs.some(hit)) return rs.map((r) => (hit(r) ? { ...r, label: lab, tracking: lab.tracking || r.tracking } : r))
+          if (rs.some(hit)) return rs.map((r) => (hit(r) && !r.done ? { ...r, label: lab, tracking: lab.tracking || r.tracking, labelLink: '', skipped: undefined } : r))
           // label không có trong orders.json → tạo dòng trống để nhập tay
           const empty = buildRow({ orderId: key, shop: '', buyer: '', title: '', size: '' }, catalog, settings)
           return [...rs, { ...empty, label: lab, tracking: lab.tracking }]
@@ -209,7 +234,6 @@ export default function App() {
         addLog(`⚠ ${f.name}: ${(e as Error).message}`)
       }
     }
-    setBusy('')
     if (pdfs.length) toast(`Đã đọc xong ${pdfs.length} label`, 'ok')
   }
 
@@ -227,8 +251,16 @@ export default function App() {
   }
 
   const active = rows.filter((r) => !r.done)
-  const ready = useMemo(() => active.filter((r) => missing(r, settings).length === 0), [active, settings])
-  const doneCount = rows.length - active.length
+  const view = useOrders(rows, settings)
+  const { ready, output } = view
+  const [retry, setRetry] = useState(false)
+  async function bulkEdit(field: BulkField, value: string) {
+    const targets = new Set(view.checked.map(r => r.key))
+    if (field === 'cost' && !Number.isFinite(Number(value.replace(',', '.')))) return toast('Cost cần là số', 'bad')
+    if (!await confirmBox('Sửa hàng loạt?', <p>Đổi {columns[field][0]} thành <b>{value}</b> cho {targets.size} áo đã chọn.</p>, 'Áp dụng')) return
+    setRows(rs => rs.map(r => targets.has(r.key) ? patchItem(r, field, value, settings) : r))
+    view.select([])
+  }
   const out: Settings = { ...settings, seller: me || settings.seller }
   const step = !rows.length ? 1 : active.length ? 2 : 3
 
@@ -242,56 +274,85 @@ export default function App() {
       setBusy('Đang đọc sheet…')
       if (!history.current) await loadHistory()
       const state = await readSheetState(settings)
-      const todo0: Row[] = []
-      for (const r0 of ready) {
-        const r = withHistory(r0)
-        const dup = isDuplicate(r, state)
-        if (dup) { addLog(`Bỏ qua ${r.buyer}: ${dup}`); update(r.key, { skipped: `Đã có trong sheet (${dup})` }) }
-        else todo0.push(r)
+      const candidates: Row[] = []
+      const warned = new Set<string>()
+      const warnings: string[] = []
+      const buyers = new Set<string>()
+      for (const group of ready) {
+        const head = group[0]
+        const dup = duplicate(head, state)
+        if (dup) {
+          addLog(`Bỏ qua ${head.buyer}: ${dup}`)
+          const previous = state.history.filter(x => x.order === orderId(head)).reverse()
+          const recovered = previous.length === group.length && previous.every((x, i) =>
+            x.row === previous[0].row + i && x.buyer === head.buyer && x.tracking === head.tracking &&
+            !!x.label && x.label === group[i].labelLink)
+          group.forEach((r, i) => update(r.key, recovered
+            ? { done: true, sheetRow: previous[i].row, skipped: undefined }
+            : { skipped: dup }))
+          continue
+        }
+        const buyer = head.buyer.trim().toLowerCase() + '|' + head.date
+        const warning = buyerWarning(head, state) || (buyers.has(buyer) ? `@${head.buyer} có nhiều đơn cùng ngày trong lượt này` : '')
+        if (warning) { warnings.push(warning); warned.add(orderId(head)) }
+        buyers.add(buyer)
+        candidates.push(...group.map(r => withHistory(r)))
       }
-      // bundle: ghi liền các áo, tổng tiền ở dòng đầu, gộp ô; áo nào còn thiếu thông tin thì giữ cả đơn lại
-      const { rows: todo, held, merges } = prepareWrite(todo0)
-      for (const b of new Set(held.map((r) => r.buyer))) addLog(`Chưa ghi bundle của ${b}: còn áo thiếu thông tin — điền đủ mọi áo rồi ghi lại`)
+      const { rows: todo, merges } = prepareWrite(candidates)
+      const count = new Set(todo.map(orderId)).size
       setBusy('')
-      if (!todo.length) return toast(held.length ? 'Bundle còn áo thiếu thông tin — điền đủ rồi ghi lại' : 'Các đơn này đều đã có trong sheet, không cần ghi nữa', 'info')
+      if (!todo.length) { setRetry(false); return toast('Các đơn này đều đã có trong Sheet.', 'info') }
       const ok = await confirmBox(
-        `Ghi ${todo.length} đơn vào sheet?`,
+        `Ghi ${count} đơn · ${todo.length} sản phẩm?`,
         <>
-          <p>Label sẽ được tải lên Drive và ghi vào tab <b>{settings.tabName}</b>, bắt đầu từ <b>dòng {state.nextRow}</b>, Seller = <b>{out.seller}</b>.</p>
+          <p>Label sẽ được tải lên Drive và ghi vào tab <b>{settings.tabName}</b>, dự kiến từ <b>dòng {state.nextRow}</b>, Seller = <b>{out.seller}</b>.</p>
+          {warnings.length > 0 && <p className="sub-warn">Kiểm tra trước khi tiếp tục · {warnings.join(' · ')}</p>}
           <ul className="confirm-list">
             {todo.map((r) => (
               <li key={r.key}><b>{r.buyer}</b><span>{r.size} · {r.color}{r.order.part ? ` · bundle ${r.order.part.i}/${r.order.part.n}` : ''}</span><code>{r.tracking}</code></li>
             ))}
           </ul>
         </>,
-        `Ghi ${todo.length} đơn`,
+        `Ghi ${count} đơn`,
       )
       if (!ok) return addLog('Đã huỷ ghi')
+      setRetry(false)
+      await saveRows(rowsRef.current)
       setBusy('Đang tạo thư mục Drive hôm nay…')
-      const folder = await ensureDayFolder(settings.driveParentId)
-      addLog(`Thư mục Drive: ${folder.name}`)
+      let folder: { id: string; name: string } | undefined
       const withLinks: Row[] = []
-      const linkOf = new Map<string, string>() // đơn bundle: tải label 1 lần cho cả đơn
+      const linkOf = new Map(todo.filter(r => r.labelLink).map(r => [orderId(r), r.labelLink])) // đơn bundle: tải label 1 lần cho cả đơn
       for (const r of todo) {
         setBusy(`Đang tải label lên Drive ${withLinks.length + 1}/${todo.length}…`)
-        const base = r.order.baseId || r.key
-        const link = r.labelLink || linkOf.get(base) || (await uploadPdf(folder.id, labelName(r), r.label!.cropped!))
+        const base = orderId(r)
+        let link = linkOf.get(base)
+        if (!link) {
+          folder ??= await ensureDayFolder(settings.driveParentId)
+          const bytes = r.label!.cropped!
+          const cacheKey = [settings.driveParentId, base, r.tracking, await pdfDigest(bytes)].join(':')
+          link = await uploadPdf(folder.id, labelName(r), bytes, cacheKey)
+        }
         linkOf.set(base, link)
         withLinks.push({ ...r, labelLink: link })
         update(r.key, { labelLink: link })
       }
+      // Ghi lại link trước khi gửi Sheet, kể cả khi người dùng đóng tab ngay khi mạng lỗi.
+      const saved = rowsRef.current.map(r => linkOf.has(orderId(r)) ? { ...r, labelLink: linkOf.get(orderId(r))! } : r)
+      await saveRows(saved)
       setBusy('Đang ghi sheet…')
-      const { failures, simulated } = await writeRows(out, state.nextRow, withLinks, merges)
+      const { startRow, failures, simulated } = await writeRows(out, withLinks, merges, warned)
       withLinks.forEach((r, i) => update(r.key, {
-        done: true, skipped: undefined, sheetRow: state.nextRow + i, labelLink: r.labelLink,
-        bundleMerged: r.order.part?.i === 1 ? (simulated.has(state.nextRow + i) ? 'simulated' : !failures.has(state.nextRow + i)) : undefined,
+        done: true, skipped: undefined, sheetRow: startRow + i, labelLink: r.labelLink,
+        bundleMerged: r.order.part?.i === 1 ? (simulated.has(startRow + i) ? 'simulated' : !failures.has(startRow + i)) : undefined,
       }))
-      addLog(`✅ Đã ghi ${withLinks.length} dòng vào "${settings.tabName}" từ dòng ${state.nextRow}`)
+      addLog(`✅ Đã ghi ${withLinks.length} dòng vào "${settings.tabName}" từ dòng ${startRow}`)
       for (const first of simulated) addLog(`Bundle dòng ${first} đã gộp giả lập trên Sheet.`)
       for (const [first, reason] of failures) {
         addLog(`⚠ Bundle dòng ${first} đã ghi, chưa gộp ô. ${reason}`)
       }
+      setRetry(false)
     } catch (e) {
+      setRetry(true)
       addLog('⚠ ' + (e as Error).message)
     }
     setBusy('')
@@ -316,13 +377,23 @@ export default function App() {
   }
 
   async function removeRow(r: Row) {
+    if (r.order.part) {
+      if (!await confirmBox('Xoá bundle khỏi danh sách?', <p>Xoá cả bundle của @{r.buyer} trên máy này. Sheet vẫn giữ nguyên.</p>, 'Xoá bundle')) return
+      setRows(rs => rs.filter(x => orderId(x) !== orderId(r)))
+      view.fold(view.folded.filter(k => k !== orderId(r)))
+      view.select([])
+      return
+    }
     if (!r.done && !(await confirmBox('Xoá đơn này?', <p>Xoá <b>@{r.buyer || r.key}</b>{r.order.title ? <> – {r.order.title.slice(0, 60)}</> : null} khỏi danh sách (không ảnh hưởng sheet).</p>, 'Xoá'))) return
     setRows((rs) => rs.filter((x) => x.key !== r.key))
   }
 
   async function clearList() {
-    if (active.length && !(await confirmBox('Xoá danh sách?', <p>Còn <b>{active.length} đơn chưa ghi</b>. Xoá khỏi màn hình này (không ảnh hưởng sheet).</p>, 'Xoá'))) return
+    if (!await confirmBox('Xoá toàn bộ danh sách?', <p>Xoá cả {view.groups.length} đơn, kể cả đơn bị ẩn bởi bộ lọc. Sheet vẫn giữ nguyên.</p>, 'Xoá')) return
     setRows([])
+    view.search(initial)
+    view.fold([])
+    setRetry(false)
   }
 
   return (
@@ -335,7 +406,7 @@ export default function App() {
           <img className="logo" src="/logo.svg" alt="Posh Fulfill" />
           <div>
             <div className="brand-name">Posh Fulfill</div>
-            <div className="brand-sub">NFG</div>
+            <div className="brand-sub">NFG · 1.6.0</div>
           </div>
         </div>
         <nav className="tabs">
@@ -367,13 +438,14 @@ export default function App() {
             }} disabled={!googleConfigured}>🎨 Điền design còn thiếu</button>
           </div>
 
+          <SheetHistory key={settings.sheetId + settings.tabName} settings={settings} />
           <label
             className={'dropzone' + (drag ? ' drag' : '') + (rows.length ? ' compact' : '')}
             onDragOver={(e) => { e.preventDefault(); setDrag(true) }}
             onDragLeave={() => setDrag(false)}
-            onDrop={async (e) => { e.preventDefault(); setDrag(false); ingest(await filesFromDrop(e.dataTransfer)) }}
+            onDrop={async (e) => { e.preventDefault(); setDrag(false); if (!busy) ingest(await filesFromDrop(e.dataTransfer)) }}
           >
-            <input ref={fileInput} type="file" multiple accept=".pdf,.json" hidden onChange={(e) => { if (e.target.files) ingest(Array.from(e.target.files)); e.target.value = '' }} />
+            <input disabled={!!busy} ref={fileInput} type="file" multiple accept=".pdf,.json" hidden onChange={(e) => { if (e.target.files) ingest(Array.from(e.target.files)); e.target.value = '' }} />
             <div className="drop-icon">📂</div>
             <div>
               <div className="drop-title">{rows.length ? 'Thả thêm thư mục đơn' : 'Kéo thư mục ngày vào đây'}</div>
@@ -384,49 +456,70 @@ export default function App() {
           {busy && <div className="busy"><span className="spinner" />{busy}</div>}
 
           {rows.length > 0 && (
-            <>
-              <div className="stats">
-                <Stat label="Tổng đơn" value={rows.length} />
-                <Stat label="Sẵn sàng ghi" value={ready.length} tone="ok" />
-                <Stat label="Còn thiếu thông tin" value={active.length - ready.length} tone={active.length - ready.length ? 'warn' : undefined} />
-                <Stat label="Đã ghi vào sheet" value={doneCount} tone="done" />
-              </div>
-
+            <fieldset className="order-workspace" disabled={!!busy}>
+              <OrderTools view={view} apply={bulkEdit} />
+              {retry && <p className="sub-warn">Lượt ghi bị gián đoạn. Kiểm tra bộ lọc và bấm Thử lại để đối chiếu Sheet và dùng lại PDF đã tải.</p>}
               <div className="actionbar">
                 <button className="btn primary big" onClick={pushGoogle} disabled={!googleConfigured || !ready.length || !!busy}>
-                  ⬆ Ghi {ready.length || ''} đơn vào Sheet
+                  {retry ? 'Thử lại' : '⬆ Ghi'} {ready.length || ''} đơn vào Sheet
                 </button>
-                {active.length > ready.length && <span className="hint">Điền các ô <span className="need-dot" /> đỏ để ghi nốt {active.length - ready.length} đơn</span>}
+                <span className="hint">Ghi và xuất theo bộ lọc · {output.length} áo đủ điều kiện · Chọn ô để sửa hàng loạt</span>
                 <span className="grow" />
-                <button className="btn ghost" onClick={() => ready.forEach((r, i) => setTimeout(() => download(labelName(r), r.label!.cropped! as BlobPart, 'application/pdf'), i * 300))} disabled={!ready.length}>🖨 Tải label</button>
-                <button className="btn ghost" onClick={() => { navigator.clipboard.writeText(toTSV(ready, out)); toast(`Đã copy ${ready.length} dòng — dán vào cột B`, 'ok') }} disabled={!ready.length}>📋 Copy</button>
-                <button className="btn ghost" onClick={() => download(`fulfill_${Date.now()}.csv`, toCSV(ready, out), 'text/csv')} disabled={!ready.length}>⬇ CSV</button>
-                <button className="btn text" onClick={clearList}>Xoá danh sách</button>
+                <button className="btn ghost" onClick={() => ready.map(g => g[0]).filter(r => r.label?.cropped).forEach((r, i) => setTimeout(() => download(labelName(r), r.label!.cropped! as BlobPart, 'application/pdf'), i * 300))} disabled={!ready.length}>🖨 Tải label</button>
+                <button className="btn ghost" onClick={() => { navigator.clipboard.writeText(toTSV(output, out)); toast(`Đã copy ${output.length} dòng — dán vào cột B`, 'ok') }} disabled={!ready.length}>📋 Copy</button>
+                <button className="btn ghost" onClick={() => download(`fulfill_${Date.now()}.csv`, toCSV(output, out), 'text/csv')} disabled={!ready.length}>⬇ CSV</button>
+                <button className="btn text" onClick={clearList}>Xoá toàn bộ danh sách</button>
               </div>
 
               <div className="card table-card">
                 <div className="table-wrap">
-                  <table className="orders">
+                  <table className="orders" onKeyDown={e => {
+                    if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement) || e.target.type === 'checkbox' || e.nativeEvent.isComposing) return
+                    e.preventDefault()
+                    const inputs = Array.from(e.currentTarget.querySelectorAll<HTMLInputElement>('input.cell:not(:disabled)'))
+                    const next = inputs[inputs.indexOf(e.target) + (e.shiftKey ? -1 : 1)]
+                    next?.focus()
+                    next?.select()
+                  }}>
                     <thead>
                       <tr>
-                        <th className="sticky">Đơn hàng</th><th>Trạng thái</th><th>Size</th><th>Màu</th><th>Earning</th><th>Cost</th><th>Loại</th><th>CN in</th>
-                        <th>Design MT</th><th>Design MS</th><th>Mockup MS</th><th>Sleeve Left</th><th>Sleeve Right</th><th>Variant</th><th>Ghi chú</th><th>Tracking</th><th />
+                        <th className="sticky">
+                          <input type="checkbox" aria-label="Chọn tất cả áo đang hiện" disabled={!view.editable.length}
+                            checked={!!view.editable.length && view.editable.length === view.checked.length}
+                            onChange={e => view.select(e.target.checked ? view.editable.map(r => r.key) : [])} /> Đơn hàng
+                        </th>
+                        <th>Trạng thái</th>
+                        {view.fields.map(f => <th key={f} className={view.layout.pin === f ? 'pinned' : ''}>{columns[f][0]}</th>)}<th />
                       </tr>
                     </thead>
                     <tbody>
-                      {orderGroups(rows).flatMap(group => group.map((r, index) => {
+                      {!view.visible.length && <tr><td colSpan={view.fields.length + 3}>Không có đơn phù hợp. Thử bỏ lọc.</td></tr>}
+                      {view.visible.flatMap(group => group.map((r, index) => {
+                        const base = orderId(r)
+                        const folded = group.length > 1 && view.folded.includes(base)
+                        const toggleFold = () => {
+                          view.fold(folded ? view.folded.filter(x => x !== base) : [...view.folded, base])
+                          view.select(view.selected.filter(k => !group.some(item => item.key === k)))
+                        }
+                        if (folded) return index ? null : <tr key={base}>
+                          <td className="sticky"><button className="btn soft" onClick={toggleFold}>▸ {r.buyer} · {group.length} áo</button></td>
+                          <td colSpan={view.fields.length + 2}>Bundle · ${bundleTotal(group, 'earning')} · {r.tracking}</td>
+                        </tr>
                         const bundle = group.length > 1 && group.every(x => x.done === r.done)
                         const same = (field: keyof Row) => bundle && group.every(x => x[field] === r[field])
                         const sharedOrder = same('buyer') && same('shop') && same('date')
                         const edit = (field: SharedField, value: string) =>
                           setRows(rs => editBundle(rs, group, field, value))
                         const miss = missing(r, settings)
-                        const cell = (f: keyof Row, w = 80, required = false, ph = '') => {
+                        const cell = (f: Column) => {
+                          const w = columns[f][1]
+                          const required = ['size', 'color', 'tracking'].includes(f) || (f === 'earning' && (!r.order.part || r.order.part.i === 1))
+                          const ph = f === 'color' ? 'vd Black' : ['designMT', 'designMS', 'mockupMS', 'sleeveL', 'sleeveR'].includes(f) ? 'link' : ''
                           const merged = mergeBundleCell(group, f)
                           if (merged && index > 0) return null
                           const value = merged && (f === 'earning' || f === 'cost') ? bundleTotal(group, f) : String(r[f] ?? '')
                           return (
-                            <td rowSpan={merged ? group.length : 1} className={merged ? 'bundle-cell' : undefined}>
+                            <td key={f} rowSpan={merged ? group.length : 1} className={(merged ? 'bundle-cell ' : '') + (view.layout.pin === f ? 'pinned' : '')}>
                               <input
                                 style={{ width: w }}
                                 className={'cell' + (required && !value ? ' need' : '')}
@@ -435,12 +528,12 @@ export default function App() {
                                 disabled={r.done}
                                 list={f === 'color' ? 'chart-' + (colorChart.colors[r.type] ? r.type : 'Classic T-Shirt') : undefined}
                                 title={f === 'color' && r.colorSrc ? `Màu lấy theo ${r.colorSrc}${r.colorHint ? ': ' + r.colorHint : ''}` : undefined}
-                                onChange={(e) => merged && (f === 'earning' || f === 'tracking') ? edit(f, e.target.value) : update(r.key, {
-                                  [f]: e.target.value,
-                                  ...(f === 'color' ? { colorSrc: 'tay', colorHint: '' } : {}),
-                                  ...(f === 'type' ? { typeSrc: 'tay' } : {}),
-                                  ...(f === 'mockupMS' ? { sides: e.target.value ? 2 : 1, sidesSrc: 'tay' } : {}),
-                                } as Partial<Row>)}
+                                aria-label={columns[f][0] + ' ' + r.buyer}
+                                onChange={(e) => {
+                                  const value = e.target.value
+                                  if (merged && (f === 'earning' || f === 'tracking')) edit(f, value)
+                                  else setRows(rs => rs.map(x => x.key === r.key ? patchItem(x, f, value, settings) : x))
+                                }}
                                 onBlur={() => remember(rows.find((x) => x.key === r.key)!)}
                               />
                             </td>
@@ -450,12 +543,14 @@ export default function App() {
                           <tr key={r.key} className={r.done ? 'is-done' : ''}>
                             <td className="sticky">
                               <div className="order">
+                                <input type="checkbox" aria-label={'Chọn áo ' + r.key} disabled={r.done} checked={view.selected.includes(r.key)}
+                                  onChange={e => view.select(e.target.checked ? [...view.selected, r.key] : view.selected.filter(k => k !== r.key))} />
                                 <div className="thumbs">
                                   {r.order.image ? <img className="prod" src={r.order.image} alt="" /> : <div className="prod empty">👕</div>}
                                   {(!same('labelLink') || index === 0) && r.label?.preview && <img className="lbl" src={r.label.preview} alt="label" title={r.label.fileName} />}
                                 </div>
                                 <div className="order-info">
-                                  {bundle && <span className="tag bundle-tag">Bundle {r.order.part?.i}/{r.order.part?.n}</span>}
+                                  {bundle && <button className="tag bundle-tag" title="Thu gọn bundle" onClick={toggleFold}>▾ Bundle {r.order.part?.i}/{r.order.part?.n}</button>}
                                   {(!sharedOrder || index === 0) && <>
                                     <input placeholder="Tên khách" className={'cell buyer' + (r.buyer ? '' : ' need')} value={r.buyer} disabled={r.done} onChange={(e) => sharedOrder ? edit('buyer', e.target.value) : update(r.key, { buyer: e.target.value })} />
                                     <div className="meta">
@@ -469,14 +564,16 @@ export default function App() {
                               </div>
                             </td>
                             <td>
+                              {!r.done && !r.skipped && !miss.length && view.problems.has(group[0].key) && <div className="sub-warn">{view.problems.get(group[0].key)}</div>}
                               {r.done ? (
                                 <span className="badge done">✓ Dòng {r.sheetRow}{r.labelLink && (!same('labelLink') || index === 0) && <> · <a href={r.labelLink} target="_blank">label</a></>}</span>
                               ) : r.skipped ? (
-                                <span className="badge bad" title={r.skipped}>Đã có trong sheet</span>
+                                <button className="badge bad" title={r.skipped + ' · Bấm để kiểm tra lại ở lượt ghi sau'}
+                                  onClick={() => group.forEach(x => update(x.key, { skipped: undefined }))}>Đã có · Kiểm tra lại</button>
                               ) : miss.length ? (
                                 <span className="badge warn" title={'Thiếu: ' + miss.join(', ')}>Thiếu {miss.join(', ')}</span>
                               ) : (
-                                <span className="badge ok">Sẵn sàng</span>
+                                <span className="badge ok">{view.problems.has(group[0].key) ? 'Đang giữ' : 'Sẵn sàng'}</span>
                               )}
                               {bundle && index === 0 && r.done && r.bundleMerged !== true && group.length === r.order.part?.n && (
                                 <div>
@@ -505,21 +602,8 @@ export default function App() {
                               {r.designFrom && !r.done && <div className="sub-ok" title="Lấy link Design MT/MS từ đơn cũ cùng mẫu">🎨 Design từ đơn cũ (dòng {r.designFrom})</div>}
                               {r.extraFrom && !r.done && <div className="sub-ok" title="Lấy Sleeve Left/Right, Variant từ đơn cũ cùng mẫu">💪 Tay áo/Variant từ đơn cũ (dòng {r.extraFrom})</div>}
                             </td>
-                            {cell('size', 48, true)}
-                            {cell('color', 100, true, 'vd Black')}
-                            {cell('earning', 74, !r.order.part || r.order.part.i === 1)}
-                            {cell('cost', 56)}
-                            {cell('type', 130)}
-                            {cell('tech', 56)}
-                            {cell('designMT', 130, false, 'link')}
-                            {cell('designMS', 130, false, 'link')}
-                            {cell('mockupMS', 130, false, 'link')}
-                            {cell('sleeveL', 130, false, 'link')}
-                            {cell('sleeveR', 130, false, 'link')}
-                            {cell('variant', 70)}
-                            {cell('note', 110)}
-                            {cell('tracking', 190, true)}
-                            <td><button className="btn text danger" title="Xoá dòng này khỏi danh sách" disabled={!!busy} onClick={() => removeRow(r)}>✕</button></td>
+                            {view.fields.map(cell)}
+                            <td><button className="btn text danger" title={r.order.part ? 'Xoá cả bundle khỏi danh sách' : 'Xoá dòng này khỏi danh sách'} disabled={!!busy} onClick={() => removeRow(r)}>✕</button></td>
                           </tr>
                         )
                       }))}
@@ -527,7 +611,7 @@ export default function App() {
                   </table>
                 </div>
               </div>
-            </>
+            </fieldset>
           )}
 
           {!rows.length && !busy && (
