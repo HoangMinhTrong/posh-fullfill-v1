@@ -3,9 +3,11 @@ import type { Row } from './types'
 export const orderFormula = (n: number) =>
   `=F${n}&"_"&SUBSTITUTE(G${n};"_";"")&"_"&TEXT(C${n};"DDMMYY")`
 
+const columns = [6, 7, 10, 11, 16, 27]
+
 // Không bỏ gộp cả vùng B:AB vì có thể ảnh hưởng các cột khác của team.
 export function mergeRequests(sheetId: number, first: number, count: number) {
-  return [6, 7, 10, 11, 16, 27].flatMap(c => {
+  return columns.flatMap(c => {
     const range = { sheetId, startRowIndex: first - 1, endRowIndex: first - 1 + count,
       startColumnIndex: c, endColumnIndex: c + 1 }
     return [
@@ -65,4 +67,56 @@ export async function mergeWrittenBundles(
     }
   }
   return failures
+}
+
+type GridCell = {
+  effectiveValue?: { stringValue?: string; numberValue?: number; errorValue?: unknown }
+  userEnteredValue?: unknown
+  effectiveFormat?: { backgroundColorStyle?: unknown }
+}
+
+// Dữ liệu đọc lại từ G:AB. Chỉ ẩn bản sao khớp chính xác, không ghi lại giá trị.
+export function simulatedRequests(id: number, first: number, group: Row[], grid: GridCell[][]) {
+  const head = group[0]
+  const orderId = grid[0]?.[1]?.effectiveValue?.stringValue
+  if (group.length < 2 || group.length !== grid.length || !orderId || !head.buyer || !head.labelLink || !head.tracking)
+    throw new Error('Không đủ dữ liệu để gộp giả lập.')
+  const expected = new Map([[6, head.buyer], [7, orderId], [16, head.labelLink], [27, head.tracking]])
+  for (const [i, cells] of grid.entries()) {
+    for (const [col, value] of expected) {
+      if (cells[col - 6]?.effectiveValue?.stringValue !== value)
+        throw new Error(`Dòng ${first + i} không khớp bundle hoặc đã gộp. Giữ nguyên định dạng.`)
+    }
+  }
+  const requests: unknown[] = []
+  for (const c of columns) {
+    const range = { sheetId: id, startRowIndex: first - 1, endRowIndex: first - 1 + group.length,
+      startColumnIndex: c, endColumnIndex: c + 1 }
+    const backgroundColorStyle = grid[0][c - 6]?.effectiveFormat?.backgroundColorStyle
+      ?? { rgbColor: { red: 1, green: 1, blue: 1 } }
+    requests.push({ repeatCell: { range, cell: { userEnteredFormat: { backgroundColorStyle } },
+      fields: 'userEnteredFormat.backgroundColorStyle' } })
+    requests.push({ updateBorders: { range, innerHorizontal: { style: 'NONE' } } })
+    if (expected.has(c)) {
+      // Phần thứ tư của mẫu số là định dạng chữ. K/L luôn giữ nguyên định dạng tiền.
+      requests.push({ repeatCell: { range: { ...range, startRowIndex: first },
+        cell: { userEnteredFormat: { numberFormat: { type: 'NUMBER', pattern: '0;-0;0;""' } } },
+        fields: 'userEnteredFormat.numberFormat' } })
+    }
+  }
+  return requests
+}
+
+export async function preferRealMerge(real: () => Promise<void>, simulate: () => Promise<void>) {
+  try {
+    await real()
+    return 'real' as const
+  } catch (error) {
+    try {
+      await simulate()
+      return 'simulated' as const
+    } catch (fallback) {
+      throw new Error(`${mergeMessage(error)} Gộp giả lập thất bại: ${mergeMessage(fallback)}`)
+    }
+  }
 }

@@ -461,3 +461,46 @@ test('giao diện mặc định sáng, đăng nhập và app chỉ dùng tối k
   page.button.onclick()
   assert.equal(open(app).dark, false)
 })
+
+test('bundle ưu tiên gộp thật, chỉ chạy giả lập khi lỗi và báo nếu cả hai thất bại', async () => {
+  const { preferRealMerge } = await import('../app/src/sheetBundles.ts')
+  const calls = []
+  const simulate = async () => { calls.push('format') }
+  assert.equal(await preferRealMerge(async () => { calls.push('merge') }, simulate), 'real')
+  assert.deepEqual(calls, ['merge'])
+  const blocked = async () => { calls.push('blocked'); throw new Error('sorted filter view') }
+  assert.equal(await preferRealMerge(blocked, simulate), 'simulated')
+  assert.deepEqual(calls, ['merge', 'blocked', 'format'])
+  await assert.rejects(preferRealMerge(blocked, async () => { throw new Error('protected') }), /protected/)
+})
+
+test('gộp giả lập chỉ định dạng sáu cột, giữ dòng đầu, công thức và dữ liệu tiền', async () => {
+  const { simulatedRequests } = await import('../app/src/sheetBundles.ts')
+  const row = { buyer: 'buyer', labelLink: 'pdf', tracking: '000123' }
+  const group = [row, row, row]
+  const green = { rgbColor: { green: 0.5 } }
+  const grid = group.map(() => {
+    const cells = Array.from({ length: 22 }, () => ({}))
+    for (const [i, value] of [[0, 'buyer'], [1, 'ID'], [10, 'pdf'], [21, '000123']])
+      cells[i] = { effectiveValue: { stringValue: value } }
+    return cells
+  })
+  grid[0][1].effectiveFormat = { backgroundColorStyle: green }
+  const requests = simulatedRequests(7, 1790, group, grid)
+  const borders = requests.filter(r => r.updateBorders).map(r => r.updateBorders)
+  assert.deepEqual(borders.map(b => b.range.startColumnIndex), [6, 7, 10, 11, 16, 27])
+  assert.ok(borders.every(b => b.innerHorizontal.style === 'NONE' && b.range.startRowIndex === 1789 && b.range.endRowIndex === 1792))
+  const formats = requests.filter(r => r.repeatCell).map(r => r.repeatCell)
+  assert.equal(formats.length + borders.length, requests.length)
+  assert.ok(formats.every(f => f.fields.startsWith('userEnteredFormat.')))
+  const hidden = formats.filter(f => f.fields.endsWith('numberFormat'))
+  assert.deepEqual(hidden.map(f => f.range.startColumnIndex), [6, 7, 16, 27])
+  assert.ok(hidden.every(f => f.range.startRowIndex === 1790 && f.range.endRowIndex === 1792))
+  assert.deepEqual(formats.find(f => f.range.startColumnIndex === 7).cell.userEnteredFormat.backgroundColorStyle, green)
+  assert.throws(() => simulatedRequests(7, 1790, group, grid.slice(1)))
+  for (const i of [0, 1, 10, 21]) {
+    const moved = structuredClone(grid)
+    moved[1][i].effectiveValue.stringValue = 'different'
+    assert.throws(() => simulatedRequests(7, 1790, group, moved))
+  }
+})

@@ -281,12 +281,13 @@ export default function App() {
         update(r.key, { labelLink: link })
       }
       setBusy('Đang ghi sheet…')
-      const failures = await writeRows(out, state.nextRow, withLinks, merges)
+      const { failures, simulated } = await writeRows(out, state.nextRow, withLinks, merges)
       withLinks.forEach((r, i) => update(r.key, {
         done: true, skipped: undefined, sheetRow: state.nextRow + i, labelLink: r.labelLink,
-        bundleMerged: r.order.part?.i === 1 ? !failures.has(state.nextRow + i) : undefined,
+        bundleMerged: r.order.part?.i === 1 ? (simulated.has(state.nextRow + i) ? 'simulated' : !failures.has(state.nextRow + i)) : undefined,
       }))
       addLog(`✅ Đã ghi ${withLinks.length} dòng vào "${settings.tabName}" từ dòng ${state.nextRow}`)
+      for (const first of simulated) addLog(`Bundle dòng ${first} đã gộp giả lập trên Sheet.`)
       for (const [first, reason] of failures) {
         addLog(`⚠ Bundle dòng ${first} đã ghi, chưa gộp ô. ${reason}`)
       }
@@ -299,7 +300,12 @@ export default function App() {
   async function retryMerge(group: Row[]) {
     setBusy('Đang kiểm tra bundle trên Sheet…')
     try {
-      await retryBundle(settings, group)
+      const mode = await retryBundle(settings, group)
+      if (mode === 'simulated') {
+        update(group[0].key, { bundleMerged: 'simulated' })
+        addLog('✅ Sheet chưa cho gộp thật. Đã gộp giả lập và giữ nguyên dữ liệu.')
+        return
+      }
       update(group[0].key, { bundleMerged: true })
       addLog(`✅ Đã gộp bundle từ dòng ${group[0].sheetRow} trên Sheet`)
     } catch (error) {
@@ -472,12 +478,13 @@ export default function App() {
                               ) : (
                                 <span className="badge ok">Sẵn sàng</span>
                               )}
-                              {bundle && index === 0 && r.done && !r.bundleMerged && group.length === r.order.part?.n && (
+                              {bundle && index === 0 && r.done && r.bundleMerged !== true && group.length === r.order.part?.n && (
                                 <div>
+                                  {r.bundleMerged === 'simulated' && <div className="sub-ok">Đã gộp giả lập</div>}
                                   {r.bundleMerged === false && <div className="sub-warn">Đã ghi, chưa gộp ô trên Sheet</div>}
                                   <button className="btn ghost small-btn" disabled={!!busy}
                                     title="Đóng chế độ xem bộ lọc đã sắp xếp trước khi thử lại. Không ghi thêm dòng."
-                                    onClick={() => retryMerge(group)}>Gộp lại trên Sheet</button>
+                                    onClick={() => retryMerge(group)}>{r.bundleMerged === 'simulated' ? 'Thử gộp thật' : 'Gộp lại trên Sheet'}</button>
                                 </div>
                               )}
                               {r.label?.review && !r.done && <div className="sub-warn" title={r.label.review}>⚠ Xem lại label</div>}

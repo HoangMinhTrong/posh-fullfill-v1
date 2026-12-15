@@ -1,4 +1,4 @@
-import { checkRetry, mergeMessage, mergeRequests, mergeWrittenBundles, orderFormula } from './sheetBundles'
+import { checkRetry, mergeMessage, mergeRequests, mergeWrittenBundles, orderFormula, preferRealMerge, simulatedRequests } from './sheetBundles'
 // Đăng nhập Google (Google Identity Services) → upload label lên Drive, ghi dòng vào Sheet.
 import type { Row, Settings } from './types'
 import { sheetBlocks, localISO } from './rows'
@@ -150,15 +150,19 @@ export async function writeRows(s: Settings, startRow: number, rows: Row[], merg
     body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data }),
   })
   // Gộp ô bundle là bước phụ: giá trị đã ghi xong rồi, lỗi ở đây không được làm hỏng cả lần ghi
-  const failures = new Map<number, string>()
-  if (!merges.length) return failures
+  const simulated = new Set<number>()
+  if (!merges.length) return { simulated, failures: new Map<number, string>() }
   try {
     const id = await sheetTabId(s)
-    return await mergeWrittenBundles(rows, startRow, merges, (first, count) => mergeBundle(s, id, first, count))
+    const failures = await mergeWrittenBundles(rows, startRow, merges, async (first, count) => {
+      const offset = first - startRow
+      const mode = await mergeBundle(s, id, first, rows.slice(offset, offset + count))
+      if (mode === 'simulated') simulated.add(first)
+    })
+    return { simulated, failures }
   } catch (e) {
-    for (const m of merges) failures.set(startRow + m.start, mergeMessage(e))
+    return { simulated, failures: new Map(merges.map(m => [startRow + m.start, mergeMessage(e)])) }
   }
-  return failures
 }
 
 async function sheetTabId(s: Settings): Promise<number> {
@@ -177,11 +181,24 @@ export async function retryBundle(s: Settings, group: Row[]) {
   const range = enc(tab(s) + '!G' + first + ':AB' + (first + group.length - 1))
   const res = await api(`https://sheets.googleapis.com/v4/spreadsheets/${s.sheetId}/values/${range}?valueRenderOption=FORMULA`)
   checkRetry(group, res.values ?? [])
-  await mergeBundle(s, id, first, group.length)
+  return mergeBundle(s, id, first, group)
 }
 
-async function mergeBundle(s: Settings, id: number, first: number, count: number) {
-  const requests = mergeRequests(id, first, count)
+async function mergeBundle(s: Settings, id: number, first: number, group: Row[]) {
+  return preferRealMerge(
+    () => formatBundle(s, mergeRequests(id, first, group.length)),
+    async () => {
+      const range = enc(tab(s) + '!G' + first + ':AB' + (first + group.length - 1))
+      const fields = 'sheets(data(rowData(values(effectiveValue,effectiveFormat(backgroundColorStyle)))))'
+      const result = await api(`https://sheets.googleapis.com/v4/spreadsheets/${s.sheetId}?ranges=${range}&fields=${fields}`)
+      const data = result.sheets?.[0]?.data?.[0]?.rowData ?? []
+      const grid = data.map((row: { values?: unknown[] }) => row.values ?? [])
+      await formatBundle(s, simulatedRequests(id, first, group, grid))
+    },
+  )
+}
+
+async function formatBundle(s: Settings, requests: unknown[]) {
   await api(`https://sheets.googleapis.com/v4/spreadsheets/${s.sheetId}:batchUpdate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

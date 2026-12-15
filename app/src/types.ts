@@ -69,7 +69,7 @@ export interface Row {
   date: string // yyyy-mm-dd
   labelLink: string
   sheetRow?: number
-  bundleMerged?: boolean
+  bundleMerged?: boolean | 'simulated'
   done?: boolean
   skipped?: string // lý do không ghi (vd trùng trong sheet)
   designFrom?: number // dòng sheet của đơn cũ đã lấy design
